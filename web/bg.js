@@ -6,7 +6,7 @@
 (() => {
   const c = document.getElementById("bg"), g = c.getContext("2d");
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const PALETTE = [[200, 255, 62], [62, 230, 255], [155, 123, 255]]; // lime, cyan, violet
+  const PALETTE = [[120, 128, 140], [196, 202, 210], [240, 238, 232]]; // slate to ivory, back to front
   const mix = (t) => {
     const s = Math.max(0, Math.min(1, t)) * (PALETTE.length - 1), i = Math.min(PALETTE.length - 2, Math.floor(s)), f = s - i;
     return PALETTE[i].map((v, k) => Math.round(v + (PALETTE[i + 1][k] - v) * f));
@@ -93,7 +93,7 @@
 
     // soft glow behind the brain
     const halo = g.createRadialGradient(cx, cy, 0, cx, cy, s * 1.5);
-    halo.addColorStop(0, `rgba(62,230,255,${0.1 * alpha})`); halo.addColorStop(0.5, `rgba(155,123,255,${0.05 * alpha})`); halo.addColorStop(1, "rgba(0,0,0,0)");
+    halo.addColorStop(0, `rgba(236,235,230,${0.06 * alpha})`); halo.addColorStop(0.5, `rgba(236,235,230,${0.02 * alpha})`); halo.addColorStop(1, "rgba(0,0,0,0)");
     g.fillStyle = halo; g.fillRect(cx - s * 1.6, cy - s * 1.6, s * 3.2, s * 3.2);
 
     g.lineWidth = 0.7;
