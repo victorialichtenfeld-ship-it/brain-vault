@@ -903,7 +903,8 @@ async function requestRead(app) {
   const pay = (await S.vault.canRead(S.address, app.wallet.address)) ? await S.vault.price(S.address) : 0n;
   if ((await S.provider.getBalance(app.wallet.address)) < APP_MIN + pay) {
     const send = APP_FLOAT + pay;
-    if (S.balance < send + APP_MIN) throw new Error(`Not enough test coins: sending ${app.name} its fees${pay ? " and your price" : ""} takes about ${fmtCoin(send + APP_MIN, 6)} ${NET.symbol}, and you have ${fmtCoin(S.balance, 6)}.`);
+    const need = send + APP_MIN / 4n; // plus this transfer's own fee
+    if (S.balance < need) throw new Error(`Not enough test coins: sending ${app.name} its fees${pay ? " and your price" : ""} takes about ${fmtCoin(need, 6)} ${NET.symbol}, and you have ${fmtCoin(S.balance, 6)}.`);
     await mined(S.owner.sendTransaction({ to: app.wallet.address, value: send }), `Sending ${app.name} ${fmtCoin(send, 6)} ${NET.symbol} for fees${pay ? " and your price" : ""}`);
   }
   const r = await mined(S.vault.connect(app.wallet).requestRead(S.address, s.id, { value: pay }), `${app.name} is asking the contract${pay ? ` and paying ${fmtCoin(pay, 6)} ${NET.symbol}` : ""}`);
@@ -977,14 +978,14 @@ new ResizeObserver(() => { if (S.owner) drawTrend(); }).observe($("trend-panel")
       return new ethers.FeeData(null, base * 2n + tip, tip);
     };
     // Size the amounts from that fee. A save reserves about 300k gas, an app's
-    // read about 160k. Ask for coins only below what the free drip gives, so a
+    // read about 150k; each costs well under half of what it reserves. Ask for coins only below what the free drip gives, so a
     // freshly funded vault never sees the faucet box.
     const fee = (await S.provider.getFeeData().catch(() => ({}))).maxFeePerGas ?? 0n;
     const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
     const drip = ethers.parseEther("0.002"); // Drip.AMOUNT
     FUND_BELOW = clamp(fee * 300000n * 2n, ethers.parseEther("0.0002"), drip * 9n / 10n);
-    APP_MIN = clamp(fee * 160000n, ethers.parseEther("0.00002"), drip / 4n);
-    APP_FLOAT = APP_MIN * 3n;
+    APP_MIN = clamp(fee * 150000n, ethers.parseEther("0.00002"), drip / 4n);
+    APP_FLOAT = APP_MIN; // enough to reserve one read; the unspent part carries over
   }
   if ((await S.provider.getCode(cfg.address)) === "0x") return notice(`No contract at <span class="mono">${esc(cfg.address)}</span>.${local ? " The chain was probably restarted. Run <span class=\"mono\">make deploy</span>, then reload." : ""}`);
   S.cfg = cfg;
