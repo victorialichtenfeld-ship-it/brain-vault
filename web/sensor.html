@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get the sensor · Brain Data Vault</title>
+<meta name="description" content="Free Chrome extension that measures your typing rhythm (key timing only, never the letters) and hands it to your Brain Data Vault.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%2306080b%27/%3E%3Crect x=%273%27 y=%273%27 width=%2710%27 height=%2710%27 fill=%27none%27 stroke=%27%23ecebe6%27 stroke-width=%271.5%27/%3E%3Crect x=%276%27 y=%276%27 width=%274%27 height=%274%27 fill=%27%23ecebe6%27/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="app.css">
+<style>
+  .doc { max-width: 68ch; margin: 40px auto 80px; display: grid; gap: 16px; }
+  .doc p, .doc li { color: var(--muted); }
+  .doc b { color: var(--ink); }
+  .install { list-style: none; counter-reset: s; margin: 8px 0 0; padding: 0; display: grid; gap: 0; border: 1px solid var(--line-strong); }
+  .install li { counter-increment: s; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 14px; padding: 16px; border-top: 1px solid var(--line); }
+  .install li:first-child { border-top: 0; }
+  .install li::before { content: counter(s, decimal-leading-zero); font-family: var(--font-data); font-size: var(--step--1); color: var(--muted); grid-row: span 2; padding-top: 2px; }
+  .install strong { color: var(--ink); font-weight: 600; }
+  .install .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 6px; }
+  .install .row > * { flex: 0 0 auto; width: auto; }
+  .install code { font-family: var(--font-data); color: var(--ink); background: var(--raised); padding: 4px 8px; border: 1px solid var(--line-strong); }
+  a.dl { display: inline-block; text-decoration: none; font-family: var(--font-data); font-size: var(--step--1); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; padding: 12px 18px; background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); }
+  a.dl:hover { background: #fff; border-color: #fff; }
+</style>
+</head>
+<body>
+<div class="wrap doc">
+  <a href="./">&larr; Brain Data Vault</a>
+  <p class="eyebrow">Free &middot; Chrome extension</p>
+  <h1>Get the sensor</h1>
+  <p>The vault only reads your rhythm while you type on its page. The sensor reads it everywhere you type in Chrome (email, docs, chats) and hands it to your vault, so your focus and fatigue build up by themselves.</p>
+  <p><b>What it records:</b> when keys go down and up, and how the mouse moves. <b>Never</b> the letters, the page or anything in password fields. <a href="privacy.html">Privacy details</a>.</p>
+
+  <ol class="install">
+    <li><strong>Download the sensor</strong><span>A small zip file (9 KB).
+      <span class="row"><a class="dl" id="dl" href="brain-vault-sensor.zip" download>Download brain-vault-sensor.zip</a></span></span></li>
+    <li><strong>Unzip it</strong><span>Double-click the file in your Downloads folder. You get a folder called <b>brain-vault-sensor</b>. Keep it: Chrome runs the sensor from that folder.</span></li>
+    <li><strong>Open Chrome's extensions page</strong><span>Copy this into Chrome's address bar and press Enter (websites are not allowed to link to it):
+      <span class="row"><code id="ext-url">chrome://extensions</code><button type="button" class="ghost small" id="copy-ext">Copy</button></span></span></li>
+    <li><strong>Turn on Developer mode</strong><span>The switch in the top right corner of that page.</span></li>
+    <li><strong>Click "Load unpacked"</strong><span>Pick the <b>brain-vault-sensor</b> folder from step 2. The sensor appears in your extensions; pin it from the puzzle-piece menu if you like.</span></li>
+    <li><strong>Open your vault</strong><span>Type normally on other sites, then <a href="./">unlock your vault</a>. The <b>Browser sensor</b> tile at the bottom says <b>on</b>, and what it measured is encrypted and saved.</span></li>
+  </ol>
+
+  <p>Works in Chrome, Edge and Brave on a computer. Pause it or delete what is waiting from its popup at any time. To remove it, click Remove on the extensions page.</p>
+</div>
+<script>
+  document.getElementById("copy-ext").addEventListener("click", async (e) => {
+    try { await navigator.clipboard.writeText("chrome://extensions"); e.target.textContent = "Copied"; }
+    catch { e.target.textContent = "Select and copy it"; }
+    setTimeout(() => (e.target.textContent = "Copy"), 2000);
+  });
+</script>
+</body>
+</html>

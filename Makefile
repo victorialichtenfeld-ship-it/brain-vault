@@ -22,7 +22,8 @@ deploy-drip: ## deploy and fund the free-coin drip on Sepolia (after deploy-publ
 web: ## the vault page on http://127.0.0.1:5180
 	python3 -m http.server 5180 --bind 127.0.0.1 --directory web
 
-extension-zip: ## pack extension/ for the Chrome Web Store into dist/
+extension-zip: ## pack extension/ into dist/ (store upload) and web/ (free download on the site)
 	@mkdir -p dist
 	cd extension && zip -qr -FS ../dist/brain-vault-sensor-$$(jq -r .version manifest.json).zip . -x '*.DS_Store' -x 'STORE.md'
-	@ls dist/
+	cd extension && zip -qr -FS ../web/brain-vault-sensor.zip . -x '*.DS_Store' -x 'STORE.md'
+	@ls dist/ web/brain-vault-sensor.zip

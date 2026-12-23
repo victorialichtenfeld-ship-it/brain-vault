@@ -547,7 +547,8 @@ function cleanRecording(r) {
   return d;
 }
 function renderSensor() {
-  $("s-sensor").textContent = !sensor.seen ? "not installed" : (sensor.paused ? "paused" : "on") + (sensor.total > 0 ? ` · ${sensor.total} waiting` : "");
+  if (!sensor.seen) $("s-sensor").innerHTML = `<a href="sensor.html">get it free</a>`;
+  else $("s-sensor").textContent = (sensor.paused ? "paused" : "on") + (sensor.total > 0 ? ` · ${sensor.total} waiting` : "");
 }
 window.addEventListener("message", (e) => {
   if (e.source !== window || e.origin !== location.origin || !e.data || e.data.source !== "brainvault-ext" || e.data.type !== "pending") return;
