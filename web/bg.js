@@ -137,10 +137,12 @@
 
   // Typing makes the brain fire.
   const SENSORS = new Set(["try-in", "cap-text", "live-text"]);
-  document.addEventListener("keydown", (e) => {
+  const burst = (e) => {
     if (still || e.repeat || !e.target || !SENSORS.has(e.target.id)) return;
     for (let i = 0; i < 4; i++) fire(undefined, 4);
-  }, true);
+  };
+  document.addEventListener("keydown", burst, true);
+  document.addEventListener("input", burst, true); // phone keyboards that send no key presses
 
   // "Try it" readout on the landing screen.
   const box = document.getElementById("try-in");
@@ -148,8 +150,8 @@
   const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
   const gaps = [];
   let prev = null, keys = 0;
-  box.addEventListener("keydown", (e) => {
-    if (e.repeat) return;
+  let keyAt = -1e9;
+  const press = () => {
     const now = performance.now();
     keys++;
     if (prev !== null && now - prev < 2000) gaps.push(now - prev);
@@ -161,5 +163,8 @@
       document.getElementById("try-speed").textContent = Math.round(60000 / m);
       document.getElementById("try-steady").textContent = Math.max(0, Math.min(100, Math.round(100 - (sd / m) * 100))) + "%";
     }
-  });
+  };
+  box.addEventListener("keydown", (e) => { if (!e.repeat) { keyAt = performance.now(); press(); } });
+  // Swipe and predictive phone keyboards may send only input events.
+  box.addEventListener("input", () => { if (performance.now() - keyAt > 80) press(); });
 })();

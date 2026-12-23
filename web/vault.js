@@ -387,7 +387,7 @@ function drawTrend() {
 // Backspace and to pair a key's press with its release; it is never stored.
 function recorder(onKey = () => {}) {
   const down = new Map(), mouse = { dist: 0, turns: 0, x: null, y: null, dx: 0, dy: 0 };
-  let keys, backspaces, t0, last, flight, dwell;
+  let keys, backspaces, t0, last, flight, dwell, keyAt = -1e9, softAt = -1e9;
   const reset = () => { keys = backspaces = 0; t0 = last = null; flight = []; dwell = []; mouse.dist = mouse.turns = 0; };
   reset();
   const peek = () => {
@@ -395,6 +395,18 @@ function recorder(onKey = () => {}) {
     d.scores = score(d);
     return d;
   };
+  const press = (now, isBackspace) => {
+    if (t0 === null) t0 = now;
+    keys++;
+    if (isBackspace) backspaces++;
+    if (last !== null) flight.push(Math.round(now - last));
+    last = now;
+    onKey(flight);
+  };
+  // Phone keyboards differ: some send "Unidentified" key presses (Android), and
+  // swipe or predictive keyboards may send only input events. An input event
+  // with no key press just before it counts as a press of its own.
+  const SOFT_MS = 80;
   return {
     get keys() { return keys; },
     get t0() { return t0; },
@@ -404,17 +416,20 @@ function recorder(onKey = () => {}) {
     onDown(e) {
       if (e.repeat) return;
       const now = performance.now();
-      if (t0 === null) t0 = now;
-      keys++;
-      if (e.key === "Backspace") backspaces++;
-      if (last !== null) flight.push(Math.round(now - last));
-      last = now;
-      down.set(e.code, now);
-      onKey(flight);
+      keyAt = now;
+      const soft = e.key === "Unidentified" || e.keyCode === 229;
+      if (soft) softAt = now;
+      press(now, e.key === "Backspace");
+      down.set(e.code || "soft", now);
     },
     onUp(e) {
-      const t = down.get(e.code);
-      if (t !== undefined) { dwell.push(Math.round(performance.now() - t)); down.delete(e.code); }
+      const k = e.code || "soft", t = down.get(k);
+      if (t !== undefined) { dwell.push(Math.round(performance.now() - t)); down.delete(k); }
+    },
+    onInput(e) {
+      const now = performance.now(), del = /^delete/.test(e.inputType || "");
+      if (now - keyAt < SOFT_MS) { if (del && now - softAt < SOFT_MS) backspaces++; return; } // already counted by its key press
+      press(now, del);
     },
     onMove(e) {
       if (mouse.x !== null) {
@@ -429,7 +444,7 @@ function recorder(onKey = () => {}) {
 }
 function listen(ta, rec, on) {
   const f = on ? "addEventListener" : "removeEventListener";
-  ta[f]("keydown", rec.onDown); ta[f]("keyup", rec.onUp); document[f]("mousemove", rec.onMove);
+  ta[f]("keydown", rec.onDown); ta[f]("keyup", rec.onUp); ta[f]("input", rec.onInput); document[f]("mousemove", rec.onMove);
 }
 
 // Records one timed typing session. Resolves to the recording,
