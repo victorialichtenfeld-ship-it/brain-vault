@@ -557,7 +557,7 @@ $("f-unlock").addEventListener("submit", async (e) => {
     await start(w);
   } catch (err) {
     m.className = "hint err";
-    m.textContent = /invalid password/i.test(err.message) ? "Wrong password." : errText(err);
+    m.textContent = /(invalid|incorrect) password/i.test(err.message) ? "Wrong password." : errText(err);
   }
 });
 
@@ -623,6 +623,8 @@ function render() {
   $("live").disabled = S.busy && !live;
   $("live").textContent = live ? "Stop live mode" : "Start live mode";
   $("tamper").textContent = sel && S.tampered === sel.id ? "Undo tampering" : "Tamper with local copy";
+  const emptyDec = $("empty-dec"); // absent if a cached older page loaded this script
+  if (emptyDec) { emptyDec.hidden = $("dec").disabled; emptyDec.textContent = sel ? `Decrypt ${sessionName(sel.id)}` : "Decrypt"; }
 
   $("apps").innerHTML = S.apps.map((a) => `
     <div class="app-card${a.granted ? " on" : ""}" style="--c:var(${a.color})">
@@ -767,6 +769,8 @@ $("dec").addEventListener("click", async () => {
     status("AES-GCM rejects ciphertext that has been changed, so altered data cannot be passed off as real.", true);
   }
 });
+
+$("empty-dec")?.addEventListener("click", () => $("dec").click());
 
 $("tamper").addEventListener("click", () => {
   if (S.selected == null) return;
