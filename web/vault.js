@@ -92,7 +92,10 @@ let redraw = () => {};
 
 const show = (id, on) => { $(id).hidden = !on; };
 const status = (text, isErr = false) => { const el = $("status"); el.textContent = text; el.className = isErr ? "hint err" : "hint"; };
-const errText = (err) => err.shortMessage || err.message;
+const errText = (err) => {
+  const m = err.shortMessage || err.message || String(err);
+  return /insufficient funds/i.test(m) ? `Not enough test coins to pay the fee. ${NET.local ? "Press Get test coins." : "Get more from the faucet."}` : m;
+};
 const sessionName = (id) => "S-" + String(id + 1).padStart(3, "0");
 const readKeystore = () => { try { return localStorage.getItem(KEYSTORE); } catch { return null; } };
 
@@ -900,6 +903,7 @@ async function requestRead(app) {
   const pay = (await S.vault.canRead(S.address, app.wallet.address)) ? await S.vault.price(S.address) : 0n;
   if ((await S.provider.getBalance(app.wallet.address)) < APP_MIN + pay) {
     const send = APP_FLOAT + pay;
+    if (S.balance < send + APP_MIN) throw new Error(`Not enough test coins: sending ${app.name} its fees${pay ? " and your price" : ""} takes about ${fmtCoin(send + APP_MIN, 6)} ${NET.symbol}, and you have ${fmtCoin(S.balance, 6)}.`);
     await mined(S.owner.sendTransaction({ to: app.wallet.address, value: send }), `Sending ${app.name} ${fmtCoin(send, 6)} ${NET.symbol} for fees${pay ? " and your price" : ""}`);
   }
   const r = await mined(S.vault.connect(app.wallet).requestRead(S.address, s.id, { value: pay }), `${app.name} is asking the contract${pay ? ` and paying ${fmtCoin(pay, 6)} ${NET.symbol}` : ""}`);
@@ -966,18 +970,21 @@ new ResizeObserver(() => { if (S.owner) drawTrend(); }).observe($("trend-panel")
   if (!local) {
     // Public test chains are nearly idle, yet ethers would offer a 1 gwei tip and
     // reserve far more test coins per transaction than a new vault holds. Offer a
-    // small tip over the current base fee instead.
+    // small tip over the current base fee instead; twice the base fee still
+    // covers several blocks of fee rises.
     S.provider.getFeeData = async () => {
       const base = (await S.provider.getBlock("latest"))?.baseFeePerGas ?? 0n, tip = 10000000n; // 0.01 gwei
-      return new ethers.FeeData(null, base * 4n + tip, tip);
+      return new ethers.FeeData(null, base * 2n + tip, tip);
     };
-    // Size the amounts from that fee, with a floor.
-    const fee = await S.provider.getFeeData().catch(() => ({}));
-    const oneTx = (fee.maxFeePerGas ?? fee.gasPrice ?? 0n) * 350000n; // a save costs about 250k gas on Sepolia
-    const atLeast = (a, b) => (a > b ? a : b);
-    APP_MIN = atLeast(oneTx * 2n, ethers.parseEther("0.00002"));
-    APP_FLOAT = APP_MIN * 4n;
-    FUND_BELOW = atLeast(oneTx * 5n, ethers.parseEther("0.0005"));
+    // Size the amounts from that fee. A save reserves about 300k gas, an app's
+    // read about 160k. Ask for coins only below what the free drip gives, so a
+    // freshly funded vault never sees the faucet box.
+    const fee = (await S.provider.getFeeData().catch(() => ({}))).maxFeePerGas ?? 0n;
+    const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+    const drip = ethers.parseEther("0.001");
+    FUND_BELOW = clamp(fee * 300000n * 2n, ethers.parseEther("0.0002"), drip * 9n / 10n);
+    APP_MIN = clamp(fee * 160000n, ethers.parseEther("0.00002"), drip / 4n);
+    APP_FLOAT = APP_MIN * 3n;
   }
   if ((await S.provider.getCode(cfg.address)) === "0x") return notice(`No contract at <span class="mono">${esc(cfg.address)}</span>.${local ? " The chain was probably restarted. Run <span class=\"mono\">make deploy</span>, then reload." : ""}`);
   S.cfg = cfg;
