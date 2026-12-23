@@ -1,16 +1,18 @@
 <!doctype html>
 <meta charset="utf-8">
 <style>
-  body { font: 14px/1.45 system-ui, sans-serif; width: 270px; margin: 14px; color: #16181d; background: #fff; }
-  h1 { font-size: 15px; margin: 0 0 8px; }
-  p { margin: 0 0 10px; color: #5b6270; }
-  .row { display: flex; gap: 8px; }
-  button { font: inherit; padding: 6px 12px; border: 1px solid #cfd4dc; border-radius: 6px; background: #fff; color: inherit; cursor: pointer; }
-  b { color: #16181d; }
-  @media (prefers-color-scheme: dark) { body { color: #e6e8ec; background: #171a21; } p { color: #99a0ac; } b { color: #e6e8ec; } button { background: #171a21; border-color: #2a2f39; } }
+  body { font: 13px/1.5 system-ui, sans-serif; width: 280px; margin: 0; padding: 16px; color: #e9eef3; background: #0b0d10; }
+  h1 { font: 600 12px/1 ui-monospace, Menlo, monospace; letter-spacing: 0.14em; text-transform: uppercase; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  h1 img { width: 16px; height: 16px; }
+  p { margin: 0 0 10px; color: #8792a2; }
+  b { color: #e9eef3; font-weight: 600; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button, a.btn { font: 500 11px/1 ui-monospace, Menlo, monospace; letter-spacing: 0.08em; text-transform: uppercase; padding: 8px 10px; border: 1px solid #2c3745; background: transparent; color: inherit; cursor: pointer; text-decoration: none; }
+  button:hover, a.btn:hover { border-color: #8792a2; }
+  a.btn.primary { background: #ecebe6; border-color: #ecebe6; color: #0b0b0c; }
 </style>
-<h1>Brain Data Vault Sensor</h1>
+<h1><img src="icons/icon32.png" alt="">Brain Data Vault</h1>
 <p id="state"></p>
 <p>Records only the timing of your keys and mouse. Never the letters, never the page, never password fields.</p>
-<div class="row"><button id="toggle"></button><button id="clear">Delete waiting</button></div>
+<div class="row"><a class="btn primary" href="https://victorialichtenfeld-ship-it.github.io/brain-vault/" target="_blank" rel="noopener">Open my vault</a><button id="toggle"></button><button id="clear">Delete waiting</button></div>
 <script src="popup.js"></script>

@@ -1,7 +1,7 @@
 {
-  "address": "0xf7fd97B35be693882A3C9d0c182F987A50c875ED",
+  "address": "0x87e1D4889D6643b3716CA09ab5433a9fd6334943",
   "chainId": 11155111,
-  "deployBlock": 12129815,
+  "deployBlock": 12393266,
   "rpc": "https://ethereum-sepolia-rpc.publicnode.com",
   "name": "Sepolia test chain",
   "symbol": "ETH",

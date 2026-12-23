@@ -16,6 +16,7 @@ contract BrainVaultTest is Test {
     event AccessRevoked(address indexed owner, address indexed app);
     event ReadAllowed(address indexed owner, address indexed app, uint256 indexed sessionId);
     event ReadDenied(address indexed owner, address indexed app, uint256 indexed sessionId);
+    event ReadPaid(address indexed owner, address indexed app, uint256 indexed sessionId, uint256 amount);
 
     function setUp() public {
         vault = new BrainVault();
@@ -123,5 +124,88 @@ contract BrainVaultTest is Test {
         }
         vm.prank(reader);
         assertEq(vault.requestRead(alice, 0), granted);
+    }
+
+    // ---------- paid reads ----------
+
+    function _priced(uint256 p) internal {
+        vm.startPrank(alice);
+        vault.grant(app);
+        vault.setPrice(p);
+        vm.stopPrank();
+        vm.deal(app, 1 ether);
+    }
+
+    function test_PaidReadCreditsOwner() public {
+        _priced(0.01 ether);
+        vm.expectEmit();
+        emit ReadPaid(alice, app, 0, 0.01 ether);
+        vm.prank(app);
+        assertTrue(vault.requestRead{value: 0.01 ether}(alice, 0));
+        assertEq(vault.credit(alice), 0.01 ether);
+        assertEq(vault.credit(app), 0);
+    }
+
+    function test_ShortPaymentIsDeniedAndRefunded() public {
+        _priced(0.01 ether);
+        vm.expectEmit();
+        emit ReadDenied(alice, app, 0);
+        vm.prank(app);
+        assertFalse(vault.requestRead{value: 0.005 ether}(alice, 0));
+        assertEq(vault.credit(alice), 0);
+        assertEq(vault.credit(app), 0.005 ether);
+    }
+
+    function test_PaymentWithoutPermissionIsRefunded() public {
+        vm.prank(alice);
+        vault.setPrice(0.01 ether);
+        vm.deal(app, 1 ether);
+        vm.prank(app);
+        assertFalse(vault.requestRead{value: 0.01 ether}(alice, 0));
+        assertEq(vault.credit(app), 0.01 ether);
+        assertEq(vault.credit(alice), 0);
+    }
+
+    function test_OwnerReadsFreeAndGetsValueBack() public {
+        vm.prank(alice);
+        vault.setPrice(1 ether);
+        vm.deal(alice, 1 ether);
+        vm.prank(alice);
+        assertTrue(vault.requestRead{value: 0.2 ether}(alice, 0));
+        assertEq(vault.credit(alice), 0.2 ether);
+    }
+
+    function test_WithdrawPaysOutOnce() public {
+        _priced(0.01 ether);
+        vm.prank(app);
+        vault.requestRead{value: 0.03 ether}(alice, 0);
+        uint256 before = alice.balance;
+        vm.prank(alice);
+        vault.withdraw();
+        assertEq(alice.balance - before, 0.03 ether);
+        assertEq(vault.credit(alice), 0);
+        vm.expectRevert(BrainVault.NothingToWithdraw.selector);
+        vm.prank(alice);
+        vault.withdraw();
+    }
+
+    function test_FreeReadStillWorksWithNoPrice() public {
+        vm.prank(alice);
+        vault.grant(app);
+        vm.prank(app);
+        assertTrue(vault.requestRead(alice, 0));
+    }
+
+    function testFuzz_CreditsAlwaysMatchBalance(uint96 p, uint96 paid, bool granted) public {
+        vm.startPrank(alice);
+        vault.setPrice(p);
+        if (granted) vault.grant(app);
+        vm.stopPrank();
+        vm.deal(app, paid);
+        vm.prank(app);
+        bool ok = vault.requestRead{value: paid}(alice, 0);
+        assertEq(ok, granted && paid >= p);
+        assertEq(vault.credit(alice) + vault.credit(app), address(vault).balance);
+        assertEq(address(vault).balance, paid);
     }
 }

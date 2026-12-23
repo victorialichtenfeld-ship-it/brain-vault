@@ -6,3 +6,5 @@ web/vault.config.json
 .DS_Store
 # deploy keys never go in git
 .keys/
+# packaged extension for the Chrome Web Store (make extension-zip)
+dist/

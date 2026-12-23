@@ -338,3 +338,26 @@ tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
 .switch[aria-checked="true"] { background: rgb(111 207 151 / 0.16); border-color: var(--good); }
 .switch[aria-checked="true"] span { background: var(--good); box-shadow: none; }
 .countdown { color: var(--ink); }
+
+/* weekly report under the trend chart */
+.report { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+.report-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.report-head .k, .report .stat .k { font-family: var(--font-data); font-size: var(--step--2); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.report .strip { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); background: transparent; }
+.report .stat .v { font-family: var(--font-data); font-size: var(--step-1); color: var(--ink); }
+.report .stat .sub { font-size: var(--step--2); color: var(--muted); }
+.report .up { color: var(--good); }
+.report .down { color: var(--bad); }
+
+/* price per read and earnings */
+.pay { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--line); margin-bottom: 12px; background: rgb(3 4 5 / 0.4); }
+.pay label { font-family: var(--font-data); font-size: var(--step--2); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.pay-row { display: flex; align-items: center; gap: 10px; }
+.pay-row input { flex: 1 1 auto; min-width: 0; font-family: var(--font-data); }
+.pay .unit { font-family: var(--font-data); font-size: var(--step--1); color: var(--muted); }
+.pay .earned { justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--line); }
+.pay .earned b { font-family: var(--font-data); font-size: var(--step-1); font-weight: 500; }
+
+.foot { display: flex; flex-wrap: wrap; gap: 6px 10px; padding: 28px 0 36px; margin-top: 12px; border-top: 1px solid var(--line); font-size: var(--step--2); color: var(--muted); }
+.foot a { color: var(--muted); }
+.foot a:hover { color: var(--ink); }

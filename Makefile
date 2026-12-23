@@ -1,6 +1,6 @@
 RPC ?= http://127.0.0.1:9545
 
-.PHONY: test chain deploy deploy-public deploy-drip web
+.PHONY: test chain deploy deploy-public deploy-drip web extension-zip
 
 test: ## contract tests
 	cd contracts && forge test
@@ -21,3 +21,8 @@ deploy-drip: ## deploy and fund the free-coin drip on Sepolia (after deploy-publ
 
 web: ## the vault page on http://127.0.0.1:5180
 	python3 -m http.server 5180 --bind 127.0.0.1 --directory web
+
+extension-zip: ## pack extension/ for the Chrome Web Store into dist/
+	@mkdir -p dist
+	cd extension && zip -qr -FS ../dist/brain-vault-sensor-$$(jq -r .version manifest.json).zip . -x '*.DS_Store' -x 'STORE.md'
+	@ls dist/

@@ -27,6 +27,7 @@ const LIVE_KEYS = 120;         // live mode saves a session every this many keys
 const LIVE_PAUSE_MS = 8000;    // ...or when you pause this long
 const LIVE_MIN_KEYS = 40;      // ...with at least this many keys typed
 const MIN_KEYS = 20;       // fewer key presses than this is too little to score
+const SITE = "https://victorialichtenfeld-ship-it.github.io/brain-vault/";
 const HINT = "Your typing rhythm is the signal. Only key timing is recorded, never the letters.";
 const $ = (id) => document.getElementById(id);
 
@@ -57,7 +58,11 @@ const ABI = [
   "function storeSession(bytes32 fingerprint) returns (uint256)",
   "function grant(address app)",
   "function revoke(address app)",
-  "function requestRead(address owner, uint256 sessionId) returns (bool)",
+  "function requestRead(address owner, uint256 sessionId) payable returns (bool)",
+  "function setPrice(uint256 weiPerRead)",
+  "function price(address owner) view returns (uint256)",
+  "function credit(address account) view returns (uint256)",
+  "function withdraw()",
   "function canRead(address owner, address app) view returns (bool)",
   "function sessionCount(address owner) view returns (uint256)",
   "function session(address owner, uint256 sessionId) view returns (bytes32 fingerprint, uint64 storedAt)",
@@ -66,8 +71,11 @@ const ABI = [
   "event AccessRevoked(address indexed owner, address indexed app)",
   "event ReadAllowed(address indexed owner, address indexed app, uint256 indexed sessionId)",
   "event ReadDenied(address indexed owner, address indexed app, uint256 indexed sessionId)",
+  "event PriceSet(address indexed owner, uint256 price)",
+  "event ReadPaid(address indexed owner, address indexed app, uint256 indexed sessionId, uint256 amount)",
+  "event Withdrawn(address indexed account, uint256 amount)",
 ];
-const EVENT_LABEL = { SessionStored: "Session stored", AccessGranted: "Access granted", AccessRevoked: "Access revoked", ReadAllowed: "Read allowed", ReadDenied: "Read denied" };
+const EVENT_LABEL = { SessionStored: "Session stored", AccessGranted: "Access granted", AccessRevoked: "Access revoked", ReadAllowed: "Read allowed", ReadDenied: "Read denied", PriceSet: "Price set", ReadPaid: "Paid read", Withdrawn: "Withdrawn" };
 const APPS = [
   { id: "focus", name: "Focus Coach", desc: "Wellness app", color: "--s1" },
   { id: "lab", name: "Sleep Research Lab", desc: "University study", color: "--s3" },
@@ -76,7 +84,7 @@ const APPS = [
 
 const S = {
   cfg: null, provider: null, owner: null, address: null, vault: null, dataKey: null,
-  apps: [], sessions: [], events: [], eventsFrom: 0, balance: 0n,
+  apps: [], sessions: [], events: [], eventsFrom: 0, balance: 0n, price: 0n, earned: 0n,
   selected: null, tampered: null, busy: false, funding: false,
 };
 let idle = null;
@@ -279,6 +287,52 @@ async function loadTrend() {
   $("trend-note").textContent = trendPts.length ? insight(trendPts)
     : `Record ${need} more session${need === 1 ? "" : "s"} to see your trend. The chart compares each session with your own normal.`;
   drawTrend();
+  renderReport(trendPts);
+}
+// ---------- weekly report ----------
+// A summary of the last 7 days against the 7 before, from the same scores the
+// chart shows. Computed here from decrypted data; nothing is sent anywhere.
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+function bestOf(pts, keyOf) {
+  const groups = {};
+  for (const p of pts) (groups[keyOf(p)] ||= []).push(p.focus);
+  const ranked = Object.entries(groups).filter(([, v]) => v.length >= 2).map(([k, v]) => [k, Math.round(avg(v))]).sort((a, b) => b[1] - a[1]);
+  return ranked.length >= 2 ? ranked[0] : null;
+}
+function streakDays(pts) {
+  const days = new Set(pts.map((p) => new Date(p.at * 1000).toDateString()));
+  const d = new Date();
+  if (!days.has(d.toDateString())) d.setDate(d.getDate() - 1); // today not recorded yet still keeps the streak
+  let n = 0;
+  while (days.has(d.toDateString())) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+let reportText = "";
+function renderReport(pts) {
+  const box = $("report");
+  if (!box) return; // a cached older page
+  if (!pts.length) { box.hidden = true; return; }
+  const now = Date.now() / 1000, WEEK = 7 * 86400;
+  const week = pts.filter((p) => p.at > now - WEEK), prev = pts.filter((p) => p.at <= now - WEEK && p.at > now - 2 * WEEK);
+  const focus = week.length ? Math.round(avg(week.map((p) => p.focus))) : null;
+  const delta = focus != null && prev.length ? focus - Math.round(avg(prev.map((p) => p.focus))) : null;
+  const time = bestOf(pts, (p) => dayPart(p.at)), day = bestOf(pts, (p) => WEEKDAYS[new Date(p.at * 1000).getDay()]);
+  const streak = streakDays(pts);
+  const tile = (k, v, sub) => `<div class="stat"><span class="k">${k}</span><span class="v">${v}</span><span class="sub">${sub}</span></div>`;
+  const trend = delta == null ? "no earlier week yet" : delta === 0 ? "same as last week" : `<span class="${delta > 0 ? "up" : "down"}">${delta > 0 ? "+" : ""}${delta}</span> vs last week`;
+  $("report-stats").innerHTML =
+    tile("Sessions", week.length, prev.length ? `${prev.length} the week before` : "in the last 7 days")
+    + tile("Avg focus", focus ?? "–", focus == null ? "nothing this week" : trend)
+    + tile("Sharpest", time ? time[0] : "–", time ? `focus ${time[1]} on average` : "record at other times")
+    + tile("Streak", `${streak} day${streak === 1 ? "" : "s"}`, streak ? "in a row with a session" : "record today to start one");
+  const lines = [];
+  if (focus != null) lines.push(`Focus this week: ${focus}${delta ? ` (${delta > 0 ? "up" : "down"} ${Math.abs(delta)} on last week)` : ""}.`);
+  if (time) lines.push(`You are sharpest in the ${time[0]}.`);
+  if (day) lines.push(`Your best day is ${day[0]} (focus ${day[1]}).`);
+  if (!time || !day) lines.push("Record at different times and days to find your best ones.");
+  $("report-note").textContent = lines.join(" ");
+  reportText = `My Brain Data Vault week: ${week.length} session${week.length === 1 ? "" : "s"}${focus != null ? `, focus ${focus}` : ""}${time ? `, sharpest in the ${time[0]}` : ""}${streak > 1 ? `, ${streak}-day streak` : ""}. 50 is my normal. ${SITE}`;
+  box.hidden = false;
 }
 function insight(pts) {
   const groups = {};
@@ -590,12 +644,12 @@ for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, bumpI
 // ---------- chain state ----------
 async function refresh() {
   const v = S.vault, me = S.address, local = readLocal();
-  const [count, balance, latest, ...grants] = await Promise.all([
-    v.sessionCount(me), S.provider.getBalance(me), S.provider.getBlockNumber(),
+  const [count, balance, latest, price, earned, ...grants] = await Promise.all([
+    v.sessionCount(me), S.provider.getBalance(me), S.provider.getBlockNumber(), v.price(me), v.credit(me),
     ...S.apps.map((a) => v.canRead(me, a.wallet.address)),
   ]);
   S.apps.forEach((a, i) => { a.granted = grants[i]; });
-  S.balance = balance;
+  S.balance = balance; S.price = price; S.earned = earned;
   const rows = await Promise.all(Array.from({ length: Number(count) }, (_, i) => v.session(me, i)));
   S.sessions = rows.map((r, id) => ({ id, fingerprint: r.fingerprint, storedAt: Number(r.storedAt), local: local[id] || null }));
 
@@ -615,6 +669,12 @@ function render() {
   show("coins", low && !NET.local && !S.funding);
   $("coins-addr").textContent = S.address;
   $("s-count").textContent = S.sessions.length;
+  if ($("pay")) {
+    if (document.activeElement !== $("price-in")) $("price-in").value = S.price ? ethers.formatEther(S.price) : "";
+    $("earned").textContent = fmtCoin(S.earned, 6);
+    $("withdraw").disabled = S.busy || S.earned === 0n;
+    $("price-set").disabled = S.busy;
+  }
 
   const sel = S.sessions.find((s) => s.id === S.selected);
   for (const id of ["rec", "dec", "tamper"]) $(id).disabled = S.busy;
@@ -645,11 +705,14 @@ function render() {
   const detail = ({ name, args }) => {
     if (name === "SessionStored") return `${sessionName(Number(args.sessionId))} · ${short(args.fingerprint, 6)}`;
     if (name === "AccessGranted" || name === "AccessRevoked") return esc(appName(args.app));
+    if (name === "PriceSet") return `${fmtCoin(args.price, 6)} ${esc(NET.symbol)} per read`;
+    if (name === "Withdrawn") return `${fmtCoin(args.amount, 6)} ${esc(NET.symbol)} to you`;
+    if (name === "ReadPaid") return `${esc(appName(args.app))} paid ${fmtCoin(args.amount, 6)} ${esc(NET.symbol)}`;
     return `${esc(appName(args.app))} · ${sessionName(Number(args.sessionId))}`;
   };
   $("events-note").textContent = `since block ${S.eventsFrom.toLocaleString("en-US")}`;
   $("events").innerHTML = S.events.length ? S.events.map(({ log, ev }) => `
-    <tr><td><span class="ev ${ev.name === "ReadDenied" || ev.name === "AccessRevoked" ? "bad" : ev.name === "SessionStored" ? "info" : "ok"}">${EVENT_LABEL[ev.name] || ev.name}</span></td>
+    <tr><td><span class="ev ${ev.name === "ReadDenied" || ev.name === "AccessRevoked" ? "bad" : ev.name === "SessionStored" || ev.name === "PriceSet" ? "info" : "ok"}">${EVENT_LABEL[ev.name] || ev.name}</span></td>
       <td>${detail(ev)}</td>
       <td>${log.blockNumber.toLocaleString("en-US")}</td>
       <td title="${log.transactionHash}">${short(log.transactionHash, 5)}</td></tr>`).join("")
@@ -780,6 +843,19 @@ $("tamper").addEventListener("click", () => {
 });
 
 $("lock").addEventListener("click", renderLocked);
+// Share the public site, never a local address.
+$("report-copy")?.addEventListener("click", async () => {
+  const b = $("report-copy");
+  try { await navigator.clipboard.writeText(reportText); b.textContent = "Copied"; } catch { b.textContent = "Copy failed"; }
+  setTimeout(() => (b.textContent = "Copy report"), 2000);
+});
+$("share").addEventListener("click", async () => {
+  const b = $("share"), data = { title: "Brain Data Vault", text: "Your keyboard is a brain scanner. Type for 20 seconds and see your focus, fatigue and stress.", url: SITE };
+  try {
+    if (navigator.share) await navigator.share(data);
+    else { await navigator.clipboard.writeText(SITE); b.textContent = "Link copied"; setTimeout(() => (b.textContent = "Share"), 2000); }
+  } catch (err) { if (err.name !== "AbortError") { b.textContent = "Copy failed"; setTimeout(() => (b.textContent = "Share"), 2000); } }
+});
 $("coins-copy").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(S.address); $("coins-copy").textContent = "Copied"; }
   catch { $("coins-copy").textContent = "Select and copy it"; }
@@ -820,26 +896,47 @@ $("apps").addEventListener("click", (e) => {
 async function requestRead(app) {
   const s = S.sessions.find((x) => x.id === S.selected);
   if (!s) return status("Select a session first.", true);
-  if ((await S.provider.getBalance(app.wallet.address)) < APP_MIN) {
-    await mined(S.owner.sendTransaction({ to: app.wallet.address, value: APP_FLOAT }), `Sending ${app.name} ${fmtCoin(APP_FLOAT, 6)} ${NET.symbol} for fees`);
+  // Like a real app, it checks first and only pays when it is allowed to read.
+  const pay = (await S.vault.canRead(S.address, app.wallet.address)) ? await S.vault.price(S.address) : 0n;
+  if ((await S.provider.getBalance(app.wallet.address)) < APP_MIN + pay) {
+    const send = APP_FLOAT + pay;
+    await mined(S.owner.sendTransaction({ to: app.wallet.address, value: send }), `Sending ${app.name} ${fmtCoin(send, 6)} ${NET.symbol} for fees${pay ? " and your price" : ""}`);
   }
-  const r = await mined(S.vault.connect(app.wallet).requestRead(S.address, s.id), `${app.name} is asking the contract`);
+  const r = await mined(S.vault.connect(app.wallet).requestRead(S.address, s.id, { value: pay }), `${app.name} is asking the contract${pay ? ` and paying ${fmtCoin(pay, 6)} ${NET.symbol}` : ""}`);
+  const paid = pay ? ` and paid you ${fmtCoin(pay, 6)} ${NET.symbol}` : "";
   if (!eventIn(r, "ReadAllowed")) {
     drawMessage(`ACCESS DENIED: ${app.name}`, "--bad"); label("denied", "fail");
     return status(`The contract denied ${app.name} in block ${r.blockNumber}. The attempt is on chain.`);
   }
   if (!s.local) {
     drawMessage("Allowed, but the data is not on this device", "--muted"); label("allowed", "ok");
-    return status(`The contract allowed ${app.name} in block ${r.blockNumber}.`);
+    return status(`The contract allowed ${app.name} in block ${r.blockNumber}${paid}.`);
   }
   try {
     await reveal(s); label(`shared with ${app.name}`, "ok");
-    status(`The contract allowed ${app.name} to read ${sessionName(s.id)} in block ${r.blockNumber}.`);
+    status(`The contract allowed ${app.name} to read ${sessionName(s.id)} in block ${r.blockNumber}${paid}.`);
   } catch {
     drawMessage("Allowed, but the local copy was altered", "--bad"); label("altered", "fail");
     status(`The contract allowed ${app.name}, but the local copy fails its integrity check.`, true);
   }
 }
+
+// ---------- price and earnings ----------
+$("pay")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  let wei;
+  try { wei = ethers.parseEther(($("price-in").value || "0").trim()); } catch { return status("Enter a price like 0.0001.", true); }
+  if (wei < 0n) return status("The price cannot be negative.", true);
+  act(async () => {
+    const r = await mined(S.vault.setPrice(wei), "Setting your price");
+    status(wei ? `Apps now pay ${fmtCoin(wei, 6)} ${NET.symbol} per read (block ${r.blockNumber}). Only apps you allow can pay and read.` : `Reads are free again (block ${r.blockNumber}).`);
+  });
+});
+$("withdraw")?.addEventListener("click", () => act(async () => {
+  const amount = S.earned;
+  const r = await mined(S.vault.withdraw(), "Withdrawing your earnings");
+  status(`${fmtCoin(amount, 6)} ${NET.symbol} moved to your vault account in block ${r.blockNumber}.`);
+}));
 
 // ---------- boot ----------
 new ResizeObserver(() => { if (!S.busy) redraw(); }).observe($("cv"));

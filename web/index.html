@@ -4,6 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Brain Data Vault</title>
+<meta name="description" content="Your typing rhythm reveals focus, fatigue and stress. Brain Data Vault reads it, encrypts it in your browser, and lets only the apps you choose see it.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://victorialichtenfeld-ship-it.github.io/brain-vault/">
+<meta property="og:title" content="Brain Data Vault: your keyboard is a brain scanner">
+<meta property="og:description" content="Type for 20 seconds and see your focus, fatigue and stress. Encrypted on your device. You decide who reads it.">
+<meta property="og:image" content="https://victorialichtenfeld-ship-it.github.io/brain-vault/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#06080b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%2306080b%27/%3E%3Crect x=%273%27 y=%273%27 width=%2710%27 height=%2710%27 fill=%27none%27 stroke=%27%23ecebe6%27 stroke-width=%271.5%27/%3E%3Crect x=%276%27 y=%276%27 width=%274%27 height=%274%27 fill=%27%23ecebe6%27/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
@@ -16,6 +26,7 @@
     <span class="brand">Brain Data Vault <span class="tick">demo</span></span>
     <span style="flex:1"></span>
     <div class="conn"><span id="conn-dot" class="dot"></span><span id="conn-text">Connecting…</span></div>
+    <button type="button" class="ghost small" id="share">Share</button>
     <button type="button" class="ghost small" id="lock">Lock vault</button>
   </header>
 
@@ -70,7 +81,7 @@
         <p>Every save is written to a public test blockchain, which takes a tiny fee in test coins. They are free and worth nothing.</p>
         <ol class="steps">
           <li>Copy your vault address: <span class="mono" id="coins-addr"></span> <button type="button" id="coins-copy">Copy</button></li>
-          <li>Open a <a id="coins-faucet" href="https://sepolia-faucet.pk910.de/" target="_blank" rel="noopener noreferrer">the Sepolia faucet</a> (no account needed), paste the address, solve the captcha and press Start Mining. Leave that tab open until it has earned at least 0.05, then press Stop and Claim.</li>
+          <li>Open <a id="coins-faucet" href="https://sepolia-faucet.pk910.de/" target="_blank" rel="noopener noreferrer">the Sepolia faucet</a> (no account needed), paste the address, solve the captcha and press Start Mining. Leave that tab open until it has earned at least 0.05, then press Stop and Claim.</li>
           <li>Come back here. This box disappears by itself when the coins arrive. Each save then takes about 15 seconds.</li>
         </ol>
       </section>
@@ -115,12 +126,22 @@
           <div class="legend" id="trend-legend" hidden><span><i style="background:var(--s1)"></i>Focus</span><span><i style="background:var(--s2)"></i>Fatigue</span><span><i style="background:var(--s3)"></i>Stress</span></div>
           <div id="trend" hidden></div>
           <p class="hint" id="trend-note"></p>
+          <div id="report" class="report" hidden>
+            <div class="report-head"><span class="k">Weekly report</span><button type="button" class="ghost small" id="report-copy">Copy report</button></div>
+            <div class="strip" id="report-stats"></div>
+            <p class="hint" id="report-note"></p>
+          </div>
         </section>
 
         <section class="panel">
           <header><h2>Who can read it</h2><span class="note">enforced on chain</span></header>
+          <form class="pay" id="pay">
+            <label for="price-in">Price per read</label>
+            <div class="pay-row"><input id="price-in" type="number" min="0" step="any" inputmode="decimal" placeholder="0"><span class="unit">ETH</span><button type="submit" class="ghost small" id="price-set">Set price</button></div>
+            <div class="pay-row earned"><span>Earned <b id="earned">0</b> <span class="unit">ETH</span></span><button type="button" class="ghost small" id="withdraw" disabled>Withdraw</button></div>
+          </form>
           <div id="apps"></div>
-          <p class="hint">Demo apps with their own chain accounts. "Request data" sends a real transaction from that app; the contract allows or denies it and records the attempt.</p>
+          <p class="hint">Demo apps with their own chain accounts. "Request data" sends a real transaction from that app, paying your price if it is allowed; the contract allows or denies it and records the attempt.</p>
         </section>
       </div>
 
@@ -145,6 +166,7 @@
       </div>
     </div>
   </main>
+  <footer class="foot"><a href="privacy.html">Privacy</a><span>&middot;</span><a href="https://github.com/victorialichtenfeld-ship-it/brain-vault" target="_blank" rel="noopener noreferrer">Source</a><span>&middot;</span><span>Demo on the Sepolia test chain. Scores are estimates, not medical advice.</span></footer>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
 <script src="vault.js"></script>
