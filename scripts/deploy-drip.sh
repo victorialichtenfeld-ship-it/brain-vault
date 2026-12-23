@@ -19,7 +19,7 @@ cd "$ROOT/contracts"
 OUT=$(forge create src/Drip.sol:Drip --rpc-url "$RPC" --private-key "$PK" --broadcast --value "$FUND" --json --constructor-args "$SPONSOR")
 ADDR=$(jq -r .deployedTo <<<"$OUT")
 [ "$(cast code "$ADDR" --rpc-url "$RPC")" != 0x ] || { echo "no code at $ADDR" >&2; exit 1; }
-cast send "$SPONSOR" --value 0.0005ether --rpc-url "$RPC" --private-key "$PK" >/dev/null
+cast send "$SPONSOR" --value 0.0015ether --rpc-url "$RPC" --private-key "$PK" >/dev/null
 
 jq --arg a "$ADDR" --arg k "$SPONSOR_KEY" '.drip = {address: $a, sponsorKey: $k}' "$CFG" >"$CFG.tmp" && mv "$CFG.tmp" "$CFG"
 echo "Drip deployed at $ADDR, funded with $FUND; sponsor $SPONSOR"

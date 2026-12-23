@@ -981,7 +981,7 @@ new ResizeObserver(() => { if (S.owner) drawTrend(); }).observe($("trend-panel")
     // freshly funded vault never sees the faucet box.
     const fee = (await S.provider.getFeeData().catch(() => ({}))).maxFeePerGas ?? 0n;
     const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-    const drip = ethers.parseEther("0.001");
+    const drip = ethers.parseEther("0.002"); // Drip.AMOUNT
     FUND_BELOW = clamp(fee * 300000n * 2n, ethers.parseEther("0.0002"), drip * 9n / 10n);
     APP_MIN = clamp(fee * 160000n, ethers.parseEther("0.00002"), drip / 4n);
     APP_FLOAT = APP_MIN * 3n;

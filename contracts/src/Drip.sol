@@ -9,8 +9,8 @@ pragma solidity 0.8.28;
 /// gets one drip, drips are capped per hour, and the sponsor account itself
 /// only ever holds a small float, topped up from here. Test networks only.
 contract Drip {
-    uint256 public constant AMOUNT = 0.001 ether;        // per new vault
-    uint256 public constant SPONSOR_FLOAT = 0.0005 ether; // the sponsor's gas money
+    uint256 public constant AMOUNT = 0.002 ether;        // per new vault
+    uint256 public constant SPONSOR_FLOAT = 0.0015 ether; // the sponsor's gas money
     uint256 public constant PER_WINDOW = 20;             // drips per window
     uint256 public constant WINDOW = 1 hours;
 

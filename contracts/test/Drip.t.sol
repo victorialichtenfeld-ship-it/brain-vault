@@ -36,7 +36,7 @@ contract DripTest is Test {
     }
 
     function test_SkipsFundedAddresses() public {
-        vm.deal(alice, 0.001 ether);
+        vm.deal(alice, drip.AMOUNT());
         vm.prank(sponsor);
         vm.expectRevert(Drip.AlreadyFunded.selector);
         drip.drip(alice);
