@@ -371,3 +371,30 @@ tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
 
 /* a finger-sized tap area around the small app switches */
 .switch::before { content: ""; position: absolute; inset: -10px -8px; }
+
+/* what to do about a reading */
+.advice { display: grid; gap: 6px; padding: 14px 16px; border: 1px solid var(--line-strong); border-left: 2px solid var(--ink); background: rgb(3 4 5 / 0.5); }
+.advice .k, .coach .k, .checkin .k { font-family: var(--font-data); font-size: var(--step--2); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.advice strong { font-size: var(--step-1); font-weight: 600; }
+.advice p { color: var(--muted); font-size: var(--step--1); margin: 0; }
+.advice button { justify-self: start; margin-top: 4px; }
+.advice .fine { font-size: var(--step--2); }
+/* break, focus and breathing timers */
+.coach, .checkin { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line-strong); background: rgb(8 9 10 / 0.7); }
+.coach-body { display: flex; align-items: center; gap: 20px; }
+.coach-body > div { display: grid; gap: 2px; }
+.coach b { font-family: var(--font-data); font-size: var(--step-3, 2rem); font-weight: 500; letter-spacing: 0.02em; }
+.coach-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.breath { width: 72px; height: 72px; border-radius: 50%; border: 1px solid var(--ink); background: rgb(236 235 230 / 0.08); flex: 0 0 auto; transform: scale(0.55); transition: transform 4s ease-in-out; }
+.breath.in { transform: scale(1); }
+.breath.out { transform: scale(0.55); transition-duration: 6s; }
+/* check-in */
+.scale { display: grid; grid-template-columns: 92px repeat(5, minmax(0, 1fr)); gap: 6px; align-items: center; }
+.scale > span { font-size: var(--step--1); color: var(--ink); }
+.scale button { padding: 10px 0; min-height: 40px; font-family: var(--font-data); }
+.scale button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.scale-ends { display: grid; grid-template-columns: 92px 1fr 1fr; font-size: var(--step--2); color: var(--muted); }
+.scale-ends span:last-child { text-align: right; }
+.accuracy { font-size: var(--step--1); color: var(--ink); margin: 0; }
+.accuracy:empty { display: none; }
+.accuracy .muted { color: var(--muted); }

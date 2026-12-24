@@ -193,8 +193,8 @@ function features(d) {
 const pct = (x) => Math.round(Math.max(0, Math.min(100, x)));
 // Rough 0-100 estimates using the same rules for everyone. Used until the vault
 // has learned your normal. Heuristics, not a medical reading.
-function score(d) {
-  const x = features(d);
+const score = (d) => scoreX(features(d));
+function scoreX(x) {
   return {
     speed: x.speed,
     focus: pct(100 - Math.max(0, x.rhythm - 0.3) * 90 - x.pauses * 6 - x.errors * 120),
@@ -244,7 +244,7 @@ function versusNormal(v) {
   const d = v - 50, dir = d > 0 ? "higher" : "lower";
   return Math.abs(d) < 8 ? "normal for you" : Math.abs(d) < 20 ? `a bit ${dir} than usual` : `much ${dir} than usual`;
 }
-function hideScores() { $("scores").hidden = $("scores-note").hidden = true; }
+function hideScores() { $("scores").hidden = $("scores-note").hidden = true; if ($("advice")) $("advice").hidden = true; }
 function renderScores(d, base, lead = "") {
   const personal = base.n >= BASELINE_MIN, sc = personal ? personalScore(d, base) : d.scores, vs = sc.speedVs;
   const gauge = (k, v, p, color, sub) => `<div class="stat gauge" style="--p:${p};--c:var(${color})">
@@ -266,6 +266,8 @@ function renderScores(d, base, lead = "") {
     ? `Compared with your normal, learned from your ${base.n} other recordings. 50 means the same as usual.`
     : `Learning your normal: ${base.n} of ${BASELINE_MIN} other recordings so far. Until then these scores use general rules.`);
   $("scores").hidden = $("scores-note").hidden = false;
+  if (!lead) renderAdvice(sc); // live mode only shows advice when it nudges
+  return sc;
 }
 // Decrypts a session into the viewer. Throws if the ciphertext was altered.
 async function reveal(s) {
@@ -274,6 +276,150 @@ async function reveal(s) {
   const base = await baseline(s.id);
   drawWave(normalize(d.flight));
   renderScores(d, base);
+}
+
+// ---------- what to do about a reading ----------
+// One clear suggestion per reading, with a timer that does it. Thresholds use
+// the same 0-100 scale as the gauges (50 = your normal once it is learned).
+function adviceFor(sc) {
+  if (sc.stress >= 65) return { key: "breathe", title: "Stress is up", text: "Your typing is tense: more mistakes and an uneven rhythm. One minute of slow breathing brings it down.", btn: "Breathe for 1 minute" };
+  if (sc.fatigue >= 65) return { key: "break", title: "You're getting tired", text: "Slower keys and longer pauses. A 5-minute break away from the screen helps more than pushing on.", btn: "Start a 5-minute break" };
+  if (sc.focus <= 35) return { key: "sprint", title: "Focus is low", text: "Your rhythm is scattered. Pick one small task and do only that for 10 minutes.", btn: "Start a 10-minute sprint" };
+  if (sc.focus >= 65 && sc.fatigue < 50) return { key: "deep", title: "You're sharp right now", text: "Steady rhythm, few mistakes. Use it on your hardest task.", btn: "Start a 25-minute focus block" };
+  return { key: "ok", title: "Normal for you", text: "Nothing stands out. Keep going, and check again in an hour or when you feel off.", btn: null };
+}
+function renderAdvice(sc) {
+  const box = $("advice");
+  if (!box) return;
+  const a = adviceFor(sc);
+  box.innerHTML = `<span class="k">What to do now</span><strong>${esc(a.title)}</strong><p>${esc(a.text)}</p>`
+    + (a.btn ? `<button type="button" class="primary small" data-coach="${a.key}">${esc(a.btn)}</button>` : "")
+    + `<p class="fine hint">Read from your typing rhythm. An estimate, not a medical reading.</p>`;
+  box.dataset.key = a.key;
+  box.hidden = false;
+}
+const COACH = {
+  breathe: { title: "Breathe", secs: 60, text: "In through your nose as the circle grows, out slowly as it shrinks." },
+  break: { title: "Break", secs: 300, text: "Stand up, look at something far away, drink some water. This tab will tell you when it's time." },
+  sprint: { title: "10-minute sprint", secs: 600, text: "One small task only. Close everything else." },
+  deep: { title: "Focus block", secs: 1500, text: "Your hardest task. Notifications off. Record a session afterwards to see how it went." },
+};
+let coach = null;
+const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+function startCoach(key) {
+  const c = COACH[key];
+  if (!c) return;
+  stopCoach(true);
+  const end = performance.now() + c.secs * 1000, title = document.title;
+  coach = { key, end, title, timer: null, breath: null };
+  $("coach-title").textContent = c.title; $("coach-text").textContent = c.text;
+  $("breath").hidden = key !== "breathe";
+  $("coach-stop").textContent = "Stop";
+  show("coach", true);
+  if (key === "breathe") {
+    const b = $("breath");
+    const cycle = (inhale) => { if (!coach) return; b.className = "breath " + (inhale ? "in" : "out"); $("coach-text").textContent = inhale ? "Breathe in…" : "Breathe out slowly…"; coach.breath = setTimeout(() => cycle(!inhale), inhale ? 4000 : 6000); };
+    cycle(true);
+  }
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((end - performance.now()) / 1000));
+    $("coach-time").textContent = mmss(left);
+    document.title = `${mmss(left)} · ${c.title}`;
+    if (left <= 0) finishCoach();
+  };
+  tick();
+  coach.timer = setInterval(tick, 500);
+  $("coach").scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+function finishCoach() {
+  if (!coach) return;
+  const { key } = coach;
+  stopCoach(true);
+  $("breath").hidden = true;
+  $("coach-title").textContent = "Done";
+  $("coach-time").textContent = key === "breathe" ? "Nice." : "Time's up.";
+  $("coach-text").textContent = "Record a quick session to see if it helped.";
+  $("coach-stop").textContent = "Close";
+  show("coach", true);
+}
+function stopCoach(keepOpen) {
+  if (coach) { clearInterval(coach.timer); clearTimeout(coach.breath); document.title = coach.title; coach = null; }
+  if (!keepOpen) show("coach", false);
+}
+$("advice")?.addEventListener("click", (e) => { const b = e.target.closest("[data-coach]"); if (b) startCoach(b.dataset.coach); });
+$("coach-stop")?.addEventListener("click", () => stopCoach(false));
+
+// ---------- check-ins ----------
+// After a recording you can say how you actually feel. Kept encrypted in this
+// browser with your data key, never on chain. They let the vault show how often
+// its readings match you.
+const CHECK_QS = [["focus", "Focused"], ["tired", "Tired"], ["stress", "Stressed"]];
+const checkKey = () => `brainvault.checkin.v1:${S.cfg.chainId}:${S.cfg.address.toLowerCase()}:${S.address.toLowerCase()}`;
+let checkins = {}, checkFor = null, checkVals = {};
+async function loadCheckins() {
+  checkins = {};
+  try {
+    const raw = JSON.parse(localStorage.getItem(checkKey()) || "null");
+    if (!raw) return;
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ethers.decodeBase64(raw.iv) }, S.dataKey, ethers.decodeBase64(raw.ct));
+    checkins = JSON.parse(new TextDecoder().decode(plain)) || {};
+  } catch { checkins = {}; }
+}
+async function saveCheckins() {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, S.dataKey, new TextEncoder().encode(JSON.stringify(checkins))));
+  try { localStorage.setItem(checkKey(), JSON.stringify({ iv: ethers.encodeBase64(iv), ct: ethers.encodeBase64(ct) })); } catch { /* storage blocked */ }
+}
+function askCheckin(id) {
+  if (!$("checkin")) return;
+  checkFor = id; checkVals = {};
+  $("ci-scales").innerHTML = CHECK_QS.map(([q, label]) => `<div class="scale" data-q="${q}"><span>${label}</span>${[1, 2, 3, 4, 5].map((v) => `<button type="button" data-v="${v}" aria-pressed="false" aria-label="${label} ${v} of 5">${v}</button>`).join("")}</div>`).join("")
+    + `<div class="scale-ends"><span></span><span>1 not at all</span><span>5 very</span></div>`;
+  $("ci-save").disabled = true;
+  show("checkin", true);
+}
+$("ci-scales")?.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-v]"); if (!b) return;
+  const row = b.closest("[data-q]");
+  checkVals[row.dataset.q] = Number(b.dataset.v);
+  row.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  $("ci-save").disabled = CHECK_QS.some(([q]) => !checkVals[q]);
+});
+$("ci-save")?.addEventListener("click", async () => {
+  if (checkFor == null) return;
+  checkins[checkFor] = { ...checkVals, at: Date.now() };
+  await saveCheckins();
+  show("checkin", false);
+  status(`Thanks. ${sessionName(checkFor)} now has your check-in, so the vault can tell how well it reads you.`);
+  checkFor = null;
+  loadTrend();
+});
+$("ci-skip")?.addEventListener("click", () => { show("checkin", false); checkFor = null; });
+// How often the reading points the same way as your check-in: above or below
+// your normal against more or less than "3". Answers of 3 do not count.
+function agreement(rows) {
+  const per = { focus: [0, 0], fatigue: [0, 0], stress: [0, 0] };
+  for (const r of rows) {
+    const c = checkins[r.id];
+    if (!c) continue;
+    const others = rows.filter((o) => o !== r);
+    const sc = others.length >= BASELINE_MIN ? scoreVsNormal(r.x, baseOf(others)) : scoreX(r.x);
+    for (const [k, self] of [["focus", c.focus], ["fatigue", c.tired], ["stress", c.stress]]) {
+      if (!self || self === 3) continue;
+      per[k][1]++;
+      if ((sc[k] > 50) === (self > 3)) per[k][0]++;
+    }
+  }
+  const hit = per.focus[0] + per.fatigue[0] + per.stress[0], n = per.focus[1] + per.fatigue[1] + per.stress[1];
+  return { hit, n, per };
+}
+function renderAccuracy(rows) {
+  const el = $("accuracy");
+  if (!el) return;
+  const { hit, n, per } = agreement(rows);
+  if (!n) { el.innerHTML = rows.length ? `<span class="muted">Does it read you right? After each recording, answer the quick check-in. This line will show how often the readings match how you felt.</span>` : ""; return; }
+  const part = (k, name) => (per[k][1] ? `${name} ${per[k][0]}/${per[k][1]}` : null);
+  el.innerHTML = `Reads you right <b>${hit} of ${n}</b> times (${Math.round((hit / n) * 100)}%). <span class="muted">${[part("focus", "Focus"), part("fatigue", "Fatigue"), part("stress", "Stress")].filter(Boolean).join(" · ")}${n < 9 ? ". A few more check-ins make this reliable." : "."}</span>`;
 }
 
 // ---------- trend chart ----------
@@ -291,6 +437,7 @@ async function loadTrend() {
     : `Record ${need} more session${need === 1 ? "" : "s"} to see your trend. The chart compares each session with your own normal.`;
   drawTrend();
   renderReport(trendPts);
+  renderAccuracy(rows);
 }
 // ---------- weekly report ----------
 // A summary of the last 7 days against the 7 before, from the same scores the
@@ -520,7 +667,13 @@ function tickLive() {
   if (n >= MIN_KEYS) {
     const d = rec.peek();
     drawWave(normalize(d.flight)); label("live", "fail");
-    renderScores(d, live.base, `Live reading from your last ${n} keys. `);
+    const sc = renderScores(d, live.base, `Live reading from your last ${n} keys. `);
+    // Nudge at most every 20 minutes when you look tired or stressed.
+    if ((sc.fatigue >= 70 || sc.stress >= 70) && performance.now() - (live.nudged ?? -1e9) > 20 * 60000) {
+      live.nudged = performance.now();
+      renderAdvice(sc);
+      status(`Live mode: ${sc.stress >= 70 ? "your stress is up" : "you're getting tired"}. See the suggestion above, or keep writing.`);
+    }
   }
   const quiet = rec.last === null ? 0 : performance.now() - rec.last;
   if (!S.busy && (n >= LIVE_KEYS || (n >= LIVE_MIN_KEYS && quiet > LIVE_PAUSE_MS))) saveLive(rec.take());
@@ -590,6 +743,7 @@ setInterval(pullSensor, 15000);
 
 // ---------- lock / unlock ----------
 function renderLocked() {
+  stopCoach(false); if ($("checkin")) show("checkin", false);
   const wasLive = live; live = null;
   if (wasLive) { clearInterval(wasLive.timer); listen(wasLive.ta, wasLive.rec, false); wasLive.ta.value = ""; show("live-pad", false); }
   Object.assign(S, { owner: null, address: null, vault: null, dataKey: null, apps: [], sessions: [], events: [], selected: null, tampered: null, busy: false });
@@ -645,6 +799,7 @@ async function start(wallet) {
   show("locked", false); show("app", true);
   label("idle", "pending");
   status(HINT);
+  await loadCheckins();
   await refresh();
   if (S.sessions.length) select(S.sessions[S.sessions.length - 1].id);
   else drawMessage("No sessions yet. Record one.", "--muted");
@@ -836,7 +991,10 @@ $("rec").addEventListener("click", () => act(async () => {
   }
   const { id, kept, block } = await store(data, (cipher) => { drawNoise(cipher); label("encrypted", "pending"); });
   select(id);
-  status(kept ? `${sessionName(id)} encrypted here; its fingerprint is final in block ${block}.`
+  const saved = S.sessions.find((x) => x.id === id);
+  if (kept && saved?.local) { try { await reveal(saved); label("your reading", "ok"); } catch { /* shown as altered by select */ } }
+  askCheckin(id);
+  status(kept ? `${sessionName(id)} saved: encrypted here, fingerprint final in block ${block}. Your reading is above.`
     : `${sessionName(id)} is on chain in block ${block}, but this browser blocks local storage, so the encrypted copy was not kept.`, !kept);
 }));
 
