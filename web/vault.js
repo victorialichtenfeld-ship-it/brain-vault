@@ -515,6 +515,7 @@ async function loadTrend() {
   renderReport(trendPts);
   if (trendPts.length) renderWorks(trendPts); else if ($("works")) $("works").hidden = true;
   renderAccuracy(rows);
+  renderHabit();
 }
 // ---------- weekly report ----------
 // A summary of the last 7 days against the 7 before, from the same scores the
@@ -595,6 +596,47 @@ function renderWorks(pts) {
     : "From your own before-and-after readings. Keep what works, drop what doesn't.";
   box.hidden = false;
 }
+// ---------- habit: home screen app and daily reminder ----------
+if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+let installEvt = null;
+const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; });
+addEventListener("appinstalled", () => { if ($("install")) $("install").hidden = true; status("Added to your home screen. Open it from there next time."); });
+function renderHabit() {
+  if (!$("habit")) return;
+  $("install").hidden = standalone();
+  const today = new Date().toDateString();
+  const did = S.sessions.some((x) => x.local && new Date(Number(x.storedAt || 0) * 1000).toDateString() === today);
+  $("habit-note").innerHTML = did ? "You have a reading today. It learns you from a reading a day. Two things help:"
+    : `<span class="today-nudge">No reading yet today.</span> It learns you from a reading a day. Two things help:`;
+}
+$("install")?.addEventListener("click", async () => {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  if (installEvt && !ios) {
+    try { await installEvt.prompt(); const r = await installEvt.userChoice; installEvt = null; if (r.outcome === "accepted") $("install").hidden = true; return; }
+    catch { /* browser refused the prompt: show the steps instead */ }
+  }
+  $("install-help").textContent = ios
+    ? "On iPhone: tap the Share button (the square with an arrow) at the bottom of Safari, then \"Add to Home Screen\"."
+    : "In your browser menu (⋮ or the share button), choose \"Install app\" or \"Add to Home screen\".";
+  $("install-help").hidden = false;
+});
+// A repeating calendar event works on every phone and computer, with no server
+// and nothing about you sent anywhere.
+$("remind")?.addEventListener("click", () => {
+  const [h, m] = ($("remind-time").value || "10:00").split(":").map(Number), d = new Date();
+  d.setHours(h, m, 0, 0); if (d < new Date()) d.setDate(d.getDate() + 1);
+  const p2 = (n) => String(n).padStart(2, "0"), local = (x) => `${x.getFullYear()}${p2(x.getMonth() + 1)}${p2(x.getDate())}T${p2(x.getHours())}${p2(x.getMinutes())}00`;
+  const end = new Date(d.getTime() + 5 * 60000), stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Brain Data Vault//EN", "BEGIN:VEVENT",
+    `UID:brainvault-${Date.now()}@brain-vault`, `DTSTAMP:${stamp}`, `DTSTART:${local(d)}`, `DTEND:${local(end)}`, "RRULE:FREQ=DAILY",
+    "SUMMARY:Brain Vault check-in (1 min)", `DESCRIPTION:Type for 45 seconds and answer the check-in. ${SITE}`, `URL:${SITE}`,
+    "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Brain Vault check-in", "TRIGGER:PT0M", "END:VALARM", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([ics], { type: "text/calendar" })); a.download = "brain-vault-reminder.ics";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  status(`Reminder file made for ${p2(h)}:${p2(m)} every day. Open it to add it to your calendar.`);
+});
 function insight(pts) {
   const groups = {};
   for (const p of pts) (groups[dayPart(p.at)] ||= []).push(p.focus);
@@ -1251,7 +1293,11 @@ new ResizeObserver(() => { if (S.owner) drawTrend(); }).observe($("trend-panel")
   const fix = local ? ` Start it with <span class="mono">make chain</span>, run <span class="mono">make deploy</span>, then reload.` : ` Try again in a minute.`;
   let chainId;
   try { chainId = Number(await S.provider.send("eth_chainId", [])); }
-  catch { setConn(false); return notice(`Cannot reach the chain at <span class="mono">${esc(NET.evmRpc)}</span>.${fix}`); }
+  catch {
+    setConn(false);
+    if (!navigator.onLine) { addEventListener("online", () => location.reload(), { once: true }); return notice("You're offline. Your data is safe on this device. Connect to the internet and this page will reload by itself."); }
+    return notice(`Cannot reach the chain at <span class="mono">${esc(NET.evmRpc)}</span>.${fix}`);
+  }
   if (chainId !== NET.chainId) { setConn(false); return notice(`The chain at <span class="mono">${esc(NET.evmRpc)}</span> is chain ${chainId}, but the vault was deployed to chain ${esc(NET.chainId)}.`); }
   setConn(true);
   if (!local) {
