@@ -21,7 +21,7 @@ let APP_FLOAT = ethers.parseEther("0.01"); // gas money sent to a demo app accou
 let APP_MIN = ethers.parseEther("0.002");
 let FUND_BELOW = ethers.parseEther("0.05"); // ask for test coins under this balance
 const LOCAL_PAGE = ["127.0.0.1", "localhost"].includes(location.hostname);
-const CAPTURE_MS = 20000; // length of one typing recording
+const CAPTURE_MS = 45000; // length of one typing recording
 const BASELINE_MIN = 3;    // other recordings needed before scores compare you to your own normal
 const LIVE_KEYS = 120;         // live mode saves a session every this many keys...
 const LIVE_PAUSE_MS = 8000;    // ...or when you pause this long
@@ -172,6 +172,10 @@ function drawMessage(text, colorVar) {
 // ---------- typing signal ----------
 const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 const std = (xs) => { const m = avg(xs); return Math.sqrt(avg(xs.map((x) => (x - m) ** 2))); };
+// Middle value: one key held down or one long think does not skew it.
+const median = (xs) => { if (!xs.length) return 0; const a = [...xs].sort((p, q) => p - q), h = a.length >> 1; return a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2; };
+// Enough keys for a steady reading (studies use minutes of typing; ~100 keys is the practical floor).
+const GOOD_KEYS = 100;
 // Gaps between key presses as a trace in [-1, 1] for the viewer.
 function normalize(xs) {
   const m = avg(xs), sd = std(xs) || 1;
@@ -179,13 +183,16 @@ function normalize(xs) {
 }
 // What one recording measures. Every score is built from these numbers.
 function features(d) {
-  const f = d.flight.filter((x) => x <= 2000), gap = avg(f);
+  // Medians, not averages: research on typing and sleepiness (Giancardo et al.
+  // 2015) found key hold time the clearest sign, and it is easily skewed by
+  // one key held down. Pauses are per 100 keys so long and short recordings compare.
+  const f = d.flight.filter((x) => x <= 2000), gap = median(f), mean = avg(f);
   return {
-    gap,                                                      // ms between key presses
-    rhythm: gap ? std(f) / gap : 0,                           // unevenness of those gaps
-    hold: avg(d.dwell),                                       // ms a key stays down
+    gap,                                                      // ms between key presses (median)
+    rhythm: mean ? std(f) / mean : 0,                         // unevenness of those gaps
+    hold: median(d.dwell),                                    // ms a key stays down (median)
     errors: d.keys ? d.backspaces / d.keys : 0,               // share of keys that were Backspace
-    pauses: d.flight.filter((x) => x > 1000).length,
+    pauses: d.keys ? (d.flight.filter((x) => x > 1000).length / d.keys) * 100 : 0, // per 100 keys
     speed: d.durationMs ? Math.round(d.keys / (d.durationMs / 60000)) : 0,
     jitter: d.mouse.dist ? Math.min(20, (d.mouse.turns / d.mouse.dist) * 400) : 0,
   };
@@ -198,7 +205,7 @@ function scoreX(x) {
   return {
     speed: x.speed,
     focus: pct(100 - Math.max(0, x.rhythm - 0.3) * 90 - x.pauses * 6 - x.errors * 120),
-    fatigue: pct((x.gap - 140) / 3 + (x.hold - 95) / 2.5 + x.errors * 100),
+    fatigue: pct((x.gap - 140) / 4 + (x.hold - 95) / 1.8 + x.errors * 100),
     stress: pct(x.errors * 220 + Math.max(0, x.rhythm - 0.5) * 60 + Math.max(0, x.speed - 330) / 6 + x.jitter),
   };
 }
@@ -236,13 +243,21 @@ function scoreVsNormal(x, base) {
     speed: x.speed,
     speedVs: base.speed.m ? Math.round((x.speed / base.speed.m - 1) * 100) : 0,
     focus: pct(50 - 15 * (0.5 * z.rhythm + 0.25 * z.pauses + 0.25 * z.errors)),
-    fatigue: pct(50 + 15 * (0.5 * z.gap + 0.3 * z.hold + 0.2 * z.errors)),
+    fatigue: pct(50 + 15 * (0.5 * z.hold + 0.3 * z.gap + 0.2 * z.errors)),
     stress: pct(50 + 15 * (0.4 * z.errors + 0.25 * z.rhythm + 0.2 * z.speed + 0.15 * z.jitter)),
   };
 }
 function versusNormal(v) {
   const d = v - 50, dir = d > 0 ? "higher" : "lower";
   return Math.abs(d) < 8 ? "normal for you" : Math.abs(d) < 20 ? `a bit ${dir} than usual` : `much ${dir} than usual`;
+}
+// How much to trust a reading. People type very differently, so readings only
+// mean much once compared with your own normal; short samples are noisy.
+function confidence(keys, n) {
+  if (n < BASELINE_MIN) return { level: "low", why: `Still learning your normal (${n} of ${BASELINE_MIN} recordings). Until then this is a rough guess from general rules.` };
+  if (keys < GOOD_KEYS) return { level: "medium", why: `Compared with your normal from ${n} recordings, but only ${keys} keys. Type longer for a steadier reading.` };
+  if (n < 8) return { level: "medium", why: `Compared with your normal from ${n} recordings. 50 means the same as usual. It gets sharper after about 8.` };
+  return { level: "good", why: `Compared with your normal from ${n} recordings. 50 means the same as usual.` };
 }
 function hideScores() { $("scores").hidden = $("scores-note").hidden = true; if ($("advice")) $("advice").hidden = true; }
 function renderScores(d, base, lead = "") {
@@ -262,11 +277,10 @@ function renderScores(d, base, lead = "") {
       requestAnimationFrame(step);
     });
   }
-  $("scores-note").textContent = lead + (personal
-    ? `Compared with your normal, learned from your ${base.n} other recordings. 50 means the same as usual.`
-    : `Learning your normal: ${base.n} of ${BASELINE_MIN} other recordings so far. Until then these scores use general rules.`);
+  const conf = confidence(d.keys, base.n);
+  $("scores-note").innerHTML = `<span class="conf conf-${conf.level}">Confidence: ${conf.level}</span> ${esc(lead + conf.why)}`;
   $("scores").hidden = $("scores-note").hidden = false;
-  if (!lead) renderAdvice(sc); // live mode only shows advice when it nudges
+  if (!lead) renderAdvice(sc, conf.level === "low"); // live mode only shows advice when it nudges
   return sc;
 }
 // Decrypts a session into the viewer. Throws if the ciphertext was altered.
@@ -288,13 +302,13 @@ function adviceFor(sc) {
   if (sc.focus >= 65 && sc.fatigue < 50) return { key: "deep", title: "You're sharp right now", text: "Steady rhythm, few mistakes. Use it on your hardest task.", btn: "Start a 25-minute focus block" };
   return { key: "ok", title: "Normal for you", text: "Nothing stands out. Keep going, and check again in an hour or when you feel off.", btn: null };
 }
-function renderAdvice(sc) {
+function renderAdvice(sc, low) {
   const box = $("advice");
   if (!box) return;
   const a = adviceFor(sc);
   box.innerHTML = `<span class="k">What to do now</span><strong>${esc(a.title)}</strong><p>${esc(a.text)}</p>`
     + (a.btn ? `<button type="button" class="primary small" data-coach="${a.key}">${esc(a.btn)}</button>` : "")
-    + `<p class="fine hint">Read from your typing rhythm. An estimate, not a medical reading.</p>`;
+    + `<p class="fine hint">${low ? "Rough guess until it learns your normal. " : ""}Read from your typing rhythm. An estimate, not a medical reading.</p>`;
   box.dataset.key = a.key;
   box.hidden = false;
 }
@@ -671,7 +685,7 @@ function tickLive() {
     // Nudge at most every 20 minutes when you look tired or stressed.
     if ((sc.fatigue >= 70 || sc.stress >= 70) && performance.now() - (live.nudged ?? -1e9) > 20 * 60000) {
       live.nudged = performance.now();
-      renderAdvice(sc);
+      renderAdvice(sc, live.base.n < BASELINE_MIN);
       status(`Live mode: ${sc.stress >= 70 ? "your stress is up" : "you're getting tired"}. See the suggestion above, or keep writing.`);
     }
   }
@@ -1027,7 +1041,7 @@ $("report-copy")?.addEventListener("click", async () => {
   setTimeout(() => (b.textContent = "Copy report"), 2000);
 });
 $("share").addEventListener("click", async () => {
-  const b = $("share"), data = { title: "Brain Data Vault", text: "Your keyboard is a brain scanner. Type for 20 seconds and see your focus, fatigue and stress.", url: SITE };
+  const b = $("share"), data = { title: "Brain Data Vault", text: "Your keyboard is a brain scanner. Type for under a minute and see your focus, fatigue and stress.", url: SITE };
   try {
     if (navigator.share) await navigator.share(data);
     else { await navigator.clipboard.writeText(SITE); b.textContent = "Link copied"; setTimeout(() => (b.textContent = "Share"), 2000); }
