@@ -74,9 +74,9 @@
         </div>
       </div>
       <ol class="pillars">
-        <li><b>01</b><strong>Reads rhythm, not words</strong><span>Only the timing of your keys. Never the letters.</span></li>
-        <li><b>02</b><strong>Locked on your device</strong><span>AES-256 encryption before anything is saved.</span></li>
-        <li><b>03</b><strong>You hold the keys</strong><span>Every read is allowed or denied on chain, in public.</span></li>
+        <li><b>01</b><strong>Know how you're doing in 45 seconds</strong><span>Type anything. See your focus, tiredness and stress.</span></li>
+        <li><b>02</b><strong>Get told what to do</strong><span>Take a break, breathe, or dive in, with a timer. It learns which ones actually work for you.</span></li>
+        <li><b>03</b><strong>Private by design</strong><span>Only the timing of your keys, never the letters. Encrypted on your device.</span></li>
       </ol>
       <a class="sensor-cta" href="sensor.html"><span><strong>Measure your typing everywhere.</strong> Get the free Chrome sensor: it reads your rhythm in email, docs and chats and feeds your vault.</span><span class="arrow" aria-hidden="true">&rarr;</span></a>
     </section>
@@ -94,14 +94,24 @@
       </section>
 
       <section class="panel signal">
-        <header><h2>Live signal</h2><span class="pill pending" id="view-label">idle</span></header>
+        <header><h2>Your reading</h2><span class="pill pending" id="view-label">idle</span></header>
         <div class="signal-grid">
           <div class="scope"><canvas id="cv"></canvas></div>
           <div class="readout">
             <div id="scores" class="strip" hidden></div>
-            <div id="scores-empty"><span class="k">Brain state</span><p>Decrypt a session to read your focus, fatigue and stress.</p><button type="button" class="ghost small" id="empty-dec" hidden>Decrypt</button></div>
+            <div id="scores-empty"><span class="k">Start here</span><p>Tap <b>Take a reading</b> and type anything for 45 seconds. You'll see your focus, tiredness and stress, and what to do about it.</p><button type="button" class="ghost small" id="empty-dec" hidden>Decrypt</button></div>
             <p id="scores-note" class="hint" hidden></p>
             <div id="advice" class="advice" hidden></div>
+        <div id="coach" class="coach" hidden>
+          <div class="coach-body"><span class="breath" id="breath" hidden></span><div><span class="k" id="coach-title"></span><b id="coach-time"></b><p id="coach-text" class="hint"></p></div></div>
+          <div class="coach-btns"><button type="button" class="ghost small" id="coach-stop">Stop</button></div>
+        </div>
+        <div id="checkin" class="checkin" hidden>
+          <span class="k">Quick check: how do you feel right now?</span>
+          <div id="ci-scales"></div>
+          <div class="coach-btns"><button type="button" class="primary small" id="ci-save" disabled>Save</button><button type="button" class="ghost small" id="ci-skip">Skip</button></div>
+          <p class="hint">Stays encrypted on this device. Your answers show whether the readings match how you really feel.</p>
+        </div>
             <details class="howacc">
               <summary>How accurate is this?</summary>
               <p>It reads how you type, not your actual brain. In research, typing patterns tell tired from rested about 72–80% of the time, and stress from calm about 63–75%. Key hold time is the clearest sign of tiredness. Results vary a lot between people, so the vault compares you only with your own normal. That's why it needs 3 recordings first.</p>
@@ -124,27 +134,13 @@
             <textarea id="live-text" rows="6" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
         </div>
         <div class="actions">
-          <button class="primary" type="button" id="rec">Record new session</button>
-          <button type="button" class="outline" id="live">Start live mode</button>
+          <button class="primary" type="button" id="rec">Take a reading</button>
+          <button type="button" class="outline" id="live">Live mode</button>
           <button type="button" id="fund" hidden>Get test coins</button>
-          <span class="spacer"></span>
-          <button type="button" class="ghost small" id="dec">Decrypt with my key</button>
-          <button type="button" class="ghost small danger" id="tamper">Tamper with local copy</button>
-        </div>
-        <div id="coach" class="coach" hidden>
-          <div class="coach-body"><span class="breath" id="breath" hidden></span><div><span class="k" id="coach-title"></span><b id="coach-time"></b><p id="coach-text" class="hint"></p></div></div>
-          <div class="coach-btns"><button type="button" class="ghost small" id="coach-stop">Stop</button></div>
-        </div>
-        <div id="checkin" class="checkin" hidden>
-          <span class="k">Quick check: how do you feel right now?</span>
-          <div id="ci-scales"></div>
-          <div class="coach-btns"><button type="button" class="primary small" id="ci-save" disabled>Save</button><button type="button" class="ghost small" id="ci-skip">Skip</button></div>
-          <p class="hint">Stays encrypted on this device. Your answers show whether the readings match how you really feel.</p>
         </div>
         <p class="hint" id="status" aria-live="polite">Your typing rhythm is the signal. Only key timing is recorded, never the letters.</p>
       </section>
 
-      <div class="cols wide-narrow">
         <section class="panel" id="trend-panel">
           <header><h2>Your trend</h2><span class="note">each session against your own normal</span></header>
           <div class="legend" id="trend-legend" hidden><span><i style="background:var(--s1)"></i>Focus</span><span><i style="background:var(--s2)"></i>Fatigue</span><span><i style="background:var(--s3)"></i>Stress</span></div>
@@ -173,6 +169,9 @@
           </div>
         </section>
 
+
+      <details class="advanced" id="advanced">
+        <summary><span>Privacy &amp; proof</span><span class="note">which apps can read your data · your blockchain records</span></summary>
         <section class="panel">
           <header><h2>Who can read it</h2><span class="note">enforced on chain</span></header>
           <form class="pay" id="pay">
@@ -183,11 +182,10 @@
           <div id="apps"></div>
           <p class="hint">Demo apps with their own chain accounts. "Request data" sends a real transaction from that app, paying your price if it is allowed; the contract allows or denies it and records the attempt.</p>
         </section>
-      </div>
-
       <div class="cols">
         <section class="panel">
           <header><h2>Encrypted sessions</h2><span class="note">fingerprints from the contract</span></header>
+          <div class="row adv-btns"><button type="button" class="ghost small" id="dec">Decrypt selected with my key</button><button type="button" class="ghost small danger" id="tamper">Tamper with local copy (test)</button></div>
           <div class="table"><table><thead><tr><th>Session</th><th>Stored</th><th>Fingerprint</th><th>This device</th></tr></thead><tbody id="sessions"></tbody></table></div>
         </section>
 
@@ -204,6 +202,7 @@
         <div class="stat"><span class="k">Sessions on chain</span><span class="v" id="s-count">–</span></div>
         <div class="stat"><span class="k">Browser sensor</span><span class="v" id="s-sensor"><a href="sensor.html">get it free</a></span></div>
       </div>
+      </details>
     </div>
   </main>
   <footer class="foot"><a href="sensor.html">Chrome sensor</a><span>&middot;</span><a href="privacy.html">Privacy</a><span>&middot;</span><a href="https://github.com/victorialichtenfeld-ship-it/brain-vault" target="_blank" rel="noopener noreferrer">Source</a><span>&middot;</span><span>Demo on the Sepolia test chain. Scores are estimates, not medical advice.</span></footer>

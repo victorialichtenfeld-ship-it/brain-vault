@@ -51,7 +51,7 @@ function fmtCoin(wei, dp = 4) {
 }
 function setConn(ok) {
   $("conn-dot").className = "dot " + (ok ? "live" : "down");
-  $("conn-text").textContent = ok ? `${NET.name} · chain ${NET.chainId}` : `Cannot reach ${NET.evmRpc}`;
+  $("conn-text").textContent = ok ? (NET.chainId === 31337 ? `${NET.name} · chain ${NET.chainId}` : "Online · free test network") : `Cannot reach ${NET.evmRpc}`;
 }
 
 const ABI = [
@@ -637,6 +637,11 @@ $("remind")?.addEventListener("click", () => {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   status(`Reminder file made for ${p2(h)}:${p2(m)} every day. Open it to add it to your calendar.`);
 });
+// Remember whether "Privacy & proof" was left open.
+{
+  const adv = $("advanced"), k = "brainvault.advanced";
+  if (adv) { try { adv.open = localStorage.getItem(k) === "1"; } catch {} adv.addEventListener("toggle", () => { try { localStorage.setItem(k, adv.open ? "1" : "0"); } catch {} }); }
+}
 function insight(pts) {
   const groups = {};
   for (const p of pts) (groups[dayPart(p.at)] ||= []).push(p.focus);
@@ -1148,7 +1153,7 @@ $("rec").addEventListener("click", () => act(async () => {
   if (kept && saved?.local) { try { await reveal(saved); label("your reading", "ok"); } catch { /* shown as altered by select */ } }
   askCheckin(id);
   linkAfter(id);
-  status(kept ? `${sessionName(id)} saved: encrypted here, fingerprint final in block ${block}. Your reading is above.`
+  status(kept ? `Saved and encrypted on this device. Your reading is above.`
     : `${sessionName(id)} is on chain in block ${block}, but this browser blocks local storage, so the encrypted copy was not kept.`, !kept);
 }));
 

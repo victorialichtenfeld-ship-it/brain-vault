@@ -424,3 +424,18 @@ tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
 .remind-at { display: inline-flex; align-items: center; gap: 8px; font-size: var(--step--1); color: var(--muted); }
 .remind-at input { background: transparent; color: var(--ink); border: 1px solid var(--line-strong); padding: 6px 8px; font: inherit; color-scheme: dark; }
 .today-nudge { color: var(--ink); }
+
+/* plainer, phone-first pass */
+.advanced { display: grid; gap: 20px; }
+.advanced > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; padding: 18px 20px; border: 1px solid var(--line-strong); background: rgb(8 9 10 / 0.6); font-family: var(--font-data); text-transform: uppercase; letter-spacing: 0.12em; font-size: var(--step--1); color: var(--ink); }
+.advanced > summary::-webkit-details-marker { display: none; }
+.advanced > summary::before { content: "+"; width: 14px; color: var(--muted); }
+.advanced[open] > summary::before { content: "–"; }
+.advanced > summary .note { color: var(--muted); font-size: var(--step--2); text-transform: none; letter-spacing: 0.02em; font-family: inherit; }
+.advanced[open] { margin-bottom: 8px; }
+.adv-btns { gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+#scores-empty b { color: var(--ink); font-weight: 600; }
+@media (max-width: 720px) {
+  .signal .scope { min-height: 130px; height: 130px; }
+}
+@media (pointer: coarse) { .sensor-cta { display: none; } }
