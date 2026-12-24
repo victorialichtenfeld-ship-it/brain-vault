@@ -242,26 +242,75 @@ function scoreVsNormal(x, base) {
   return {
     speed: x.speed,
     speedVs: base.speed.m ? Math.round((x.speed / base.speed.m - 1) * 100) : 0,
-    focus: pct(50 - 15 * (0.5 * z.rhythm + 0.25 * z.pauses + 0.25 * z.errors)),
+    focus: pct(50 - 15 * (0.4 * z.rhythm + 0.3 * z.pauses + 0.2 * z.errors + 0.1 * z.gap)),
     fatigue: pct(50 + 15 * (0.5 * z.hold + 0.3 * z.gap + 0.2 * z.errors)),
     stress: pct(50 + 15 * (0.4 * z.errors + 0.25 * z.rhythm + 0.2 * z.speed + 0.15 * z.jitter)),
   };
 }
+// ---------- learning you ----------
+// General rules miss how one person differs from another. Once you have given
+// enough check-ins, the vault fits a small model (ridge regression) from your
+// typing measurements to how you said you felt, and blends it in. Everything
+// is computed here in the browser from your decrypted data.
+const CAL_MIN = 6;
+const FEATS = ["gap", "rhythm", "hold", "errors", "pauses", "speed", "jitter"];
+const TARGETS = [["focus", "focus"], ["fatigue", "tired"], ["stress", "stress"]];
+const zOf = (x, base) => FEATS.map((k) => Math.max(-3, Math.min(3, (x[k] - base[k].m) / Math.max(base[k].sd, SPREAD_FLOOR[k]))));
+function ridge(X, y, lam = 3) {
+  const p = X[0].length;
+  const A = Array.from({ length: p }, (_, i) => Array.from({ length: p }, (_, j) => X.reduce((t, r) => t + r[i] * r[j], 0) + (i === j && i > 0 ? lam : 0)));
+  const b = Array.from({ length: p }, (_, i) => X.reduce((t, r, k) => t + r[i] * y[k], 0));
+  for (let c = 0; c < p; c++) {
+    let m = c;
+    for (let r = c + 1; r < p; r++) if (Math.abs(A[r][c]) > Math.abs(A[m][c])) m = r;
+    [A[c], A[m]] = [A[m], A[c]]; [b[c], b[m]] = [b[m], b[c]];
+    const d = A[c][c] || 1e-9;
+    for (let r = 0; r < p; r++) { if (r === c) continue; const f = A[r][c] / d; for (let k = c; k < p; k++) A[r][k] -= f * A[c][k]; b[r] -= f * b[c]; }
+  }
+  return b.map((v, i) => v / (A[i][i] || 1e-9));
+}
+// Training examples: each checked-in recording, measured against the normal of the rest.
+function samplesOf(rows) {
+  const out = [];
+  for (const r of rows) {
+    const c = checkins[r.id], others = rows.filter((o) => o !== r);
+    if (c && others.length >= BASELINE_MIN) out.push({ z: zOf(r.x, baseOf(others)), c });
+  }
+  return out;
+}
+function fitCalib(samples) {
+  if (samples.length < CAL_MIN) return null;
+  const X = samples.map((t) => [1, ...t.z]), m = { n: samples.length };
+  for (const [k, q] of TARGETS) m[k] = ridge(X, samples.map((t) => t.c[q]));
+  return m;
+}
+// Blend: the more check-ins, the more weight on what it learned about you (up to 75%).
+function applyCalib(sc, z, m) {
+  if (!m) return sc;
+  const w = Math.min(0.75, m.n / (m.n + 6)), out = { ...sc, tuned: m.n };
+  for (const [k] of TARGETS) {
+    const pred = m[k].reduce((t, b, i) => t + b * (i ? z[i - 1] : 1), 0); // predicted 1-5 answer
+    out[k] = pct((1 - w) * sc[k] + w * (50 + 25 * (pred - 3)));
+  }
+  return out;
+}
+let calib = null;
 function versusNormal(v) {
   const d = v - 50, dir = d > 0 ? "higher" : "lower";
   return Math.abs(d) < 8 ? "normal for you" : Math.abs(d) < 20 ? `a bit ${dir} than usual` : `much ${dir} than usual`;
 }
 // How much to trust a reading. People type very differently, so readings only
 // mean much once compared with your own normal; short samples are noisy.
-function confidence(keys, n) {
+function confidence(keys, n, tuned = 0) {
   if (n < BASELINE_MIN) return { level: "low", why: `Still learning your normal (${n} of ${BASELINE_MIN} recordings). Until then this is a rough guess from general rules.` };
-  if (keys < GOOD_KEYS) return { level: "medium", why: `Compared with your normal from ${n} recordings, but only ${keys} keys. Type longer for a steadier reading.` };
-  if (n < 8) return { level: "medium", why: `Compared with your normal from ${n} recordings. 50 means the same as usual. It gets sharper after about 8.` };
-  return { level: "good", why: `Compared with your normal from ${n} recordings. 50 means the same as usual.` };
+  if (keys < GOOD_KEYS) return { level: "medium", why: `Compared with your normal from ${n} recordings${tuned ? ` and tuned to you from ${tuned} check-ins` : ""}, but only ${keys} keys. Type longer for a steadier reading.` };
+  if (tuned) return { level: tuned >= 10 ? "good" : "medium", why: `Compared with your normal from ${n} recordings and tuned to you from ${tuned} check-ins. 50 means the same as usual.${tuned < 10 ? " Sharper after 10 check-ins." : ""}` };
+  if (n < 8) return { level: "medium", why: `Compared with your normal from ${n} recordings. 50 means the same as usual. Answer ${CAL_MIN} check-ins and it starts learning you.` };
+  return { level: "medium", why: `Compared with your normal from ${n} recordings. Answer ${CAL_MIN} check-ins and it starts learning you.` };
 }
 function hideScores() { $("scores").hidden = $("scores-note").hidden = true; if ($("advice")) $("advice").hidden = true; }
 function renderScores(d, base, lead = "") {
-  const personal = base.n >= BASELINE_MIN, sc = personal ? personalScore(d, base) : d.scores, vs = sc.speedVs;
+  const personal = base.n >= BASELINE_MIN, sc = personal ? applyCalib(personalScore(d, base), zOf(features(d), base), calib) : d.scores, vs = sc.speedVs;
   const gauge = (k, v, p, color, sub) => `<div class="stat gauge" style="--p:${p};--c:var(${color})">
     <div class="ring"><b data-to="${v}">${v}</b></div>
     <div class="gauge-text"><span class="k">${k}</span>${sub ? `<span class="sub">${sub}</span>` : ""}</div></div>`;
@@ -277,7 +326,7 @@ function renderScores(d, base, lead = "") {
       requestAnimationFrame(step);
     });
   }
-  const conf = confidence(d.keys, base.n);
+  const conf = confidence(d.keys, base.n, sc.tuned || 0);
   $("scores-note").innerHTML = `<span class="conf conf-${conf.level}">Confidence: ${conf.level}</span> ${esc(lead + conf.why)}`;
   $("scores").hidden = $("scores-note").hidden = false;
   if (!lead) renderAdvice(sc, conf.level === "low"); // live mode only shows advice when it nudges
@@ -287,7 +336,8 @@ function renderScores(d, base, lead = "") {
 async function reveal(s) {
   const d = await decrypt(s);
   if (d.legacy) { hideScores(); return drawWave(d.wave); }
-  const base = await baseline(s.id);
+  const rest = (await featureRows()).filter((r) => r.id !== s.id), base = baseOf(rest);
+  calib = fitCalib(samplesOf(rest)); // learned without this recording, so it can't peek at its own answer
   drawWave(normalize(d.flight));
   renderScores(d, base);
 }
@@ -298,7 +348,7 @@ async function reveal(s) {
 function adviceFor(sc) {
   if (sc.stress >= 65) return { key: "breathe", title: "Stress is up", text: "Your typing is tense: more mistakes and an uneven rhythm. One minute of slow breathing brings it down.", btn: "Breathe for 1 minute" };
   if (sc.fatigue >= 65) return { key: "break", title: "You're getting tired", text: "Slower keys and longer pauses. A 5-minute break away from the screen helps more than pushing on.", btn: "Start a 5-minute break" };
-  if (sc.focus <= 35) return { key: "sprint", title: "Focus is low", text: "Your rhythm is scattered. Pick one small task and do only that for 10 minutes.", btn: "Start a 10-minute sprint" };
+  if (sc.focus <= 40) return { key: "sprint", title: "Focus is low", text: "Your rhythm is scattered. Pick one small task and do only that for 10 minutes.", btn: "Start a 10-minute sprint" };
   if (sc.focus >= 65 && sc.fatigue < 50) return { key: "deep", title: "You're sharp right now", text: "Steady rhythm, few mistakes. Use it on your hardest task.", btn: "Start a 25-minute focus block" };
   return { key: "ok", title: "Normal for you", text: "Nothing stands out. Keep going, and check again in an hour or when you feel off.", btn: null };
 }
@@ -412,28 +462,37 @@ $("ci-skip")?.addEventListener("click", () => { show("checkin", false); checkFor
 // How often the reading points the same way as your check-in: above or below
 // your normal against more or less than "3". Answers of 3 do not count.
 function agreement(rows) {
+  // Each recording is judged by a model that never saw it (leave-one-out), so
+  // the score is honest rather than graded on its own homework.
   const per = { focus: [0, 0], fatigue: [0, 0], stress: [0, 0] };
+  let ruleHit = 0, tunedN = 0;
   for (const r of rows) {
     const c = checkins[r.id];
     if (!c) continue;
     const others = rows.filter((o) => o !== r);
-    const sc = others.length >= BASELINE_MIN ? scoreVsNormal(r.x, baseOf(others)) : scoreX(r.x);
+    let rule = scoreX(r.x), sc = rule;
+    if (others.length >= BASELINE_MIN) {
+      const base = baseOf(others), m = fitCalib(samplesOf(others));
+      rule = scoreVsNormal(r.x, base); sc = applyCalib(rule, zOf(r.x, base), m);
+      if (m) tunedN++;
+    }
     for (const [k, self] of [["focus", c.focus], ["fatigue", c.tired], ["stress", c.stress]]) {
       if (!self || self === 3) continue;
       per[k][1]++;
       if ((sc[k] > 50) === (self > 3)) per[k][0]++;
+      if ((rule[k] > 50) === (self > 3)) ruleHit++;
     }
   }
   const hit = per.focus[0] + per.fatigue[0] + per.stress[0], n = per.focus[1] + per.fatigue[1] + per.stress[1];
-  return { hit, n, per };
+  return { hit, n, per, ruleHit, tunedN };
 }
 function renderAccuracy(rows) {
   const el = $("accuracy");
   if (!el) return;
-  const { hit, n, per } = agreement(rows);
+  const { hit, n, per, ruleHit, tunedN } = agreement(rows);
   if (!n) { el.innerHTML = rows.length ? `<span class="muted">Does it read you right? After each recording, answer the quick check-in. This line will show how often the readings match how you felt.</span>` : ""; return; }
   const part = (k, name) => (per[k][1] ? `${name} ${per[k][0]}/${per[k][1]}` : null);
-  el.innerHTML = `Reads you right <b>${hit} of ${n}</b> times (${Math.round((hit / n) * 100)}%). <span class="muted">${[part("focus", "Focus"), part("fatigue", "Fatigue"), part("stress", "Stress")].filter(Boolean).join(" · ")}${n < 9 ? ". A few more check-ins make this reliable." : "."}</span>`;
+  el.innerHTML = `Reads you right <b>${hit} of ${n}</b> times (${Math.round((hit / n) * 100)}%). <span class="muted">${[part("focus", "Focus"), part("fatigue", "Fatigue"), part("stress", "Stress")].filter(Boolean).join(" · ")}${tunedN ? `. Tuned to you; general rules alone: ${Math.round((ruleHit / n) * 100)}%` : `. Starts learning you after ${CAL_MIN} check-ins`}${n < 9 ? ". A few more check-ins make this reliable." : "."}</span>`;
 }
 
 // ---------- trend chart ----------
@@ -445,7 +504,7 @@ async function loadTrend() {
   if (!S.owner) return;
   const rows = await featureRows();
   trendPts = rows.length > BASELINE_MIN
-    ? rows.map((r) => ({ id: r.id, at: r.at, ...scoreVsNormal(r.x, baseOf(rows.filter((o) => o !== r))) })) : [];
+    ? rows.map((r) => { const o = rows.filter((x) => x !== r), b = baseOf(o); return { id: r.id, at: r.at, ...applyCalib(scoreVsNormal(r.x, b), zOf(r.x, b), fitCalib(samplesOf(o))) }; }) : [];
   const need = BASELINE_MIN + 1 - rows.length;
   $("trend-note").textContent = trendPts.length ? insight(trendPts)
     : `Record ${need} more session${need === 1 ? "" : "s"} to see your trend. The chart compares each session with your own normal.`;
