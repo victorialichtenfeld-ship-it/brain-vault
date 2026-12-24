@@ -374,6 +374,9 @@ function startCoach(key) {
   const c = COACH[key];
   if (!c) return;
   stopCoach(true);
+  // Remember what was tried and from which reading, to check later whether it helped.
+  const before = live ? S.sessions[S.sessions.length - 1]?.id : S.selected;
+  if (before != null && S.dataKey) { (checkins._fx ||= []).push({ key, before, at: Date.now(), secs: c.secs }); saveCheckins(); }
   const end = performance.now() + c.secs * 1000, title = document.title;
   coach = { key, end, title, timer: null, breath: null };
   $("coach-title").textContent = c.title; $("coach-text").textContent = c.text;
@@ -510,15 +513,16 @@ async function loadTrend() {
     : `Record ${need} more session${need === 1 ? "" : "s"} to see your trend. The chart compares each session with your own normal.`;
   drawTrend();
   renderReport(trendPts);
+  if (trendPts.length) renderWorks(trendPts); else if ($("works")) $("works").hidden = true;
   renderAccuracy(rows);
 }
 // ---------- weekly report ----------
 // A summary of the last 7 days against the 7 before, from the same scores the
 // chart shows. Computed here from decrypted data; nothing is sent anywhere.
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-function bestOf(pts, keyOf) {
+function bestOf(pts, keyOf, valOf = (p) => p.focus) {
   const groups = {};
-  for (const p of pts) (groups[keyOf(p)] ||= []).push(p.focus);
+  for (const p of pts) (groups[keyOf(p)] ||= []).push(valOf(p));
   const ranked = Object.entries(groups).filter(([, v]) => v.length >= 2).map(([k, v]) => [k, Math.round(avg(v))]).sort((a, b) => b[1] - a[1]);
   return ranked.length >= 2 ? ranked[0] : null;
 }
@@ -555,6 +559,40 @@ function renderReport(pts) {
   if (!time || !day) lines.push("Record at different times and days to find your best ones.");
   $("report-note").textContent = lines.join(" ");
   reportText = `My Brain Data Vault week: ${week.length} session${week.length === 1 ? "" : "s"}${focus != null ? `, focus ${focus}` : ""}${time ? `, sharpest in the ${time[0]}` : ""}${streak > 1 ? `, ${streak}-day streak` : ""}. 50 is my normal. ${SITE}`;
+  box.hidden = false;
+}
+// ---------- what works for you ----------
+// After a timer, the next recording (within 45 minutes of it ending) is the
+// "after" reading. Comparing before and after shows whether each tip works
+// for this person, in their own numbers.
+const FX = { breathe: ["Breathing", "stress", -1], break: ["Breaks", "fatigue", -1], sprint: ["Sprints", "focus", 1], deep: ["Focus blocks", "focus", 1] };
+function linkAfter(id) {
+  const fx = (checkins._fx || []).filter((f) => f.after == null && f.before !== id && Date.now() - f.at < (f.secs + 45 * 60) * 1000).pop();
+  if (!fx) return;
+  fx.after = id;
+  saveCheckins();
+  setTimeout(() => status(`${sessionName(id)} is your after-${FX[fx.key][0].toLowerCase().replace(/s$/, "")} reading. See "What works for you" to find out if it helped.`), 50);
+}
+function renderWorks(pts) {
+  const box = $("works");
+  if (!box) return;
+  const by = Object.fromEntries(pts.map((p) => [p.id, p])), items = [];
+  for (const [key, [name, metric, dir]] of Object.entries(FX)) {
+    const ds = (checkins._fx || []).filter((f) => f.key === key && by[f.before] && by[f.after]).map((f) => by[f.after][metric] - by[f.before][metric]);
+    if (!ds.length) continue;
+    const d = Math.round(avg(ds)), good = d * dir >= 5, word = metric === "fatigue" ? "tiredness" : metric;
+    items.push(`<li class="${good ? "yes" : "no"}"><span class="ic">${good ? "✓" : "–"}</span><span><b>${name} ${key === "breathe" ? (good ? "works for you" : "doesn't help much yet") : (good ? "work for you" : "don't help much yet")}.</b> <span class="muted">${word[0].toUpperCase() + word.slice(1)} ${d > 0 ? "+" : ""}${d} on average after (${ds.length} time${ds.length === 1 ? "" : "s"}).</span></span></li>`);
+  }
+  // A plan for the day from when you are sharpest and when you tire.
+  const sharp = bestOf(pts, (p) => dayPart(p.at)), tired = bestOf(pts, (p) => dayPart(p.at), (p) => p.fatigue);
+  const plan = [];
+  if (sharp) plan.push(`hard work in the <b>${sharp[0]}</b> (focus ${sharp[1]})`);
+  if (tired && (!sharp || tired[0] !== sharp[0])) plan.push(`a break planned in the <b>${tired[0]}</b>, when you tire most (fatigue ${tired[1]})`);
+  if (plan.length) items.unshift(`<li class="yes"><span class="ic">→</span><span><b>Your plan:</b> ${plan.join("; ")}.</span></li>`);
+  $("works-list").innerHTML = items.join("");
+  $("works-note").textContent = items.length < 2
+    ? "Try a suggestion when one comes up, then record again after the timer. The vault will tell you which ones actually work for you."
+    : "From your own before-and-after readings. Keep what works, drop what doesn't.";
   box.hidden = false;
 }
 function insight(pts) {
@@ -1067,6 +1105,7 @@ $("rec").addEventListener("click", () => act(async () => {
   const saved = S.sessions.find((x) => x.id === id);
   if (kept && saved?.local) { try { await reveal(saved); label("your reading", "ok"); } catch { /* shown as altered by select */ } }
   askCheckin(id);
+  linkAfter(id);
   status(kept ? `${sessionName(id)} saved: encrypted here, fingerprint final in block ${block}. Your reading is above.`
     : `${sessionName(id)} is on chain in block ${block}, but this browser blocks local storage, so the encrypted copy was not kept.`, !kept);
 }));
