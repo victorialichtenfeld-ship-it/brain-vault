@@ -814,7 +814,7 @@ function stopLive(note) {
   if (!S.owner) return;
   const done = () => {
     if (S.sessions.length) select(S.sessions[S.sessions.length - 1].id);
-    else { drawMessage("No sessions yet. Record one.", "--muted"); label("idle", "pending"); render(); }
+    else { drawMessage("No readings yet", "--muted"); label("idle", "pending"); render(); }
     if (note) status(note, true); else status(`Live mode stopped. ${saved + (rest ? 1 : 0)} session${saved + (rest ? 1 : 0) === 1 ? "" : "s"} saved.`);
   };
   if (rest) act(() => store(rest)).then(done); else done();
@@ -960,7 +960,7 @@ async function start(wallet) {
   await loadCheckins();
   await refresh();
   if (S.sessions.length) select(S.sessions[S.sessions.length - 1].id);
-  else drawMessage("No sessions yet. Record one.", "--muted");
+  else drawMessage("No readings yet", "--muted");
   bumpIdle();
   renderSensor();
   pullSensor();
@@ -1144,7 +1144,7 @@ $("rec").addEventListener("click", () => act(async () => {
   const data = await capture();
   if (!data || data.tooShort) {
     if (S.selected != null) select(S.selected);
-    else { drawMessage("No sessions yet. Record one.", "--muted"); label("idle", "pending"); }
+    else { drawMessage("No readings yet", "--muted"); label("idle", "pending"); }
     return status(data ? `Too short to read: type at least ${MIN_KEYS} keys.` : "Recording cancelled. Nothing was saved.", Boolean(data));
   }
   const { id, kept, block } = await store(data, (cipher) => { drawNoise(cipher); label("encrypted", "pending"); });
