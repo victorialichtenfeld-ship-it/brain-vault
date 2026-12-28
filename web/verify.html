@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check a writing receipt · Brain Data Vault</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%2306080b%27/%3E%3Crect x=%273%27 y=%273%27 width=%2710%27 height=%2710%27 fill=%27none%27 stroke=%27%23ecebe6%27 stroke-width=%271.5%27/%3E%3Crect x=%276%27 y=%276%27 width=%274%27 height=%274%27 fill=%27%23ecebe6%27/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="app.css">
+<style>
+  .doc { max-width: 72ch; margin: 40px auto 80px; display: grid; gap: 14px; }
+  .doc h1 { font-size: var(--step-3, 2rem); }
+  .doc p, .doc li { color: var(--muted); }
+  .doc b { color: var(--ink); }
+  .doc textarea { width: 100%; min-height: 140px; background: rgb(3 4 5 / 0.6); color: var(--ink); border: 1px solid var(--line-strong); padding: 12px; font: inherit; font-family: var(--font-data); font-size: 0.8rem; }
+  .doc label { display: grid; gap: 6px; color: var(--ink); }
+  .result { padding: 16px; border: 1px solid var(--line-strong); display: grid; gap: 6px; }
+  .result.ok { border-color: rgb(111 207 151 / 0.5); }
+  .result.bad { border-color: rgb(255 107 107 / 0.5); }
+  .result strong { font-size: var(--step-1); }
+  .result.ok strong { color: var(--good); }
+  .result.bad strong { color: #ff6b6b; }
+  .result ul { margin: 0; padding-left: 1.2em; }
+</style>
+</head>
+<body>
+<div class="wrap doc">
+  <a href="./">&larr; Brain Data Vault</a>
+  <h1>Check a writing receipt</h1>
+  <p>Someone sent you a piece of writing and a Brain Data Vault receipt. This page checks, right here in your browser, that the receipt was <b>signed by the writer's vault</b>, was <b>not changed</b>, and belongs to <b>this exact text</b>. Nothing is sent anywhere.</p>
+  <label>Receipt <textarea id="r" placeholder='{"receipt": "Brain Data Vault writing receipt", ...}'></textarea></label>
+  <label>The text it's for (optional, to check it matches) <textarea id="t" placeholder="Paste the writing here"></textarea></label>
+  <div class="row"><button type="button" class="primary" id="go">Check</button></div>
+  <div class="result" id="out" hidden></div>
+  <p class="hint">What a receipt shows: how much was typed vs pasted, rewrites, time spent and how often the writer left the page. What it can't show: where pasted text came from, or what happened on another device. Treat it as evidence of the writing process, not proof of anything else.</p>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function check() {
+  const out = $("out"); out.hidden = false;
+  let rec;
+  try { rec = JSON.parse($("r").value); } catch { out.className = "result bad"; out.innerHTML = "<strong>That isn't a receipt</strong><p>Paste the whole receipt, from { to }.</p>"; return; }
+  const { signature, ...body } = rec || {};
+  let signer = null;
+  try { signer = ethers.verifyMessage(JSON.stringify(body), signature); } catch {}
+  const signed = signer && body.writer && signer.toLowerCase() === String(body.writer).toLowerCase();
+  const text = $("t").value;
+  const match = text ? ethers.sha256(ethers.toUtf8Bytes(text)) === body.textSha256 : null;
+  const good = signed && match !== false;
+  out.className = "result " + (good ? "ok" : "bad");
+  out.innerHTML = `<strong>${!signed ? "Not valid: the signature doesn't match" : match === false ? "Signed, but for different text" : match ? "Valid, and it matches this text" : "Valid receipt"}</strong>`
+    + (signed ? `<ul><li>Writer's vault: <span class="mono">${esc(body.writer)}</span></li><li>Signed ${esc(new Date(body.signedAt).toLocaleString())}</li>`
+      + `<li><b>${esc(body.typedByMePercent)}%</b> typed by the writer · ${esc(body.pastes)} paste(s), biggest ${esc(body.biggestPaste)} characters · ${esc(body.rewrites)} rewrites</li>`
+      + `<li>${esc(body.minutesWriting)} min of writing over ${esc(body.spanMinutes)} min · left the page ${esc(body.leftPage)} time(s) · ${esc(body.words)} words</li>`
+      + `<li>Writer type: <b>${esc(body.writerType)}</b></li>`
+      + (match === null ? "<li>Paste the text too, to check the receipt is for it.</li>" : match ? "<li>The text matches the receipt exactly.</li>" : "<li>The text was changed after the receipt was made, or it's a different text.</li>") + "</ul>"
+      : "<p>Either the receipt was edited, or it wasn't made by a Brain Data Vault.</p>");
+}
+$("go").addEventListener("click", check);
+</script>
+</body>
+</html>

@@ -516,6 +516,7 @@ async function loadTrend() {
   if (trendPts.length) renderWorks(trendPts); else if ($("works")) $("works").hidden = true;
   renderToday(trendPts, rows.length);
   renderFocusCost();
+  renderAuthor();
   renderAccuracy(rows);
   renderHabit();
 }
@@ -962,6 +963,144 @@ function renderFocusCost() {
   $("fc-note").innerHTML = lines.join(" ");
 }
 
+// ---------- think-first writing ----------
+// Watches how a piece is written (typed vs pasted, rewrites, leaving the page)
+// and never stores what is written. The draft itself stays in this browser,
+// encrypted with your data key. On finish it gives a writer type and a receipt
+// signed with your vault key, bound to the exact text by its SHA-256 hash.
+// Writer types follow a 2026 keystroke study of student writing with ChatGPT
+// (Lead Author, Collaborator, Drafter, Vibe Writer; arXiv 2604.07344).
+const W = { typed: 0, pasted: 0, pastes: 0, biggestPaste: 0, revisions: 0, leaves: 0, leavesEarly: 0, startAt: null, lastAt: null, active: 0, pasteAfterLeave: 0, leftAt: null, composing: false };
+let wOn = false, wResult = null;
+const wordsOf = (t) => (t.trim().match(/\S+/g) || []).length;
+const wDraftKey = () => `brainvault.draft.v1:${S.cfg.chainId}:${S.address.toLowerCase()}`;
+async function wSaveDraft() {
+  if (!S.dataKey) return;
+  const iv = crypto.getRandomValues(new Uint8Array(12)), body = JSON.stringify({ text: $("w-text").value, W });
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, S.dataKey, new TextEncoder().encode(body)));
+  try { localStorage.setItem(wDraftKey(), JSON.stringify({ iv: ethers.encodeBase64(iv), ct: ethers.encodeBase64(ct) })); } catch {}
+}
+async function wLoadDraft() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(wDraftKey()) || "null"); if (!raw) return false;
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ethers.decodeBase64(raw.iv) }, S.dataKey, ethers.decodeBase64(raw.ct));
+    const d = JSON.parse(new TextDecoder().decode(plain)); $("w-text").value = d.text || ""; Object.assign(W, d.W || {}); return Boolean(d.text);
+  } catch { return false; }
+}
+function wReset() { Object.assign(W, { typed: 0, pasted: 0, pastes: 0, biggestPaste: 0, revisions: 0, leaves: 0, leavesEarly: 0, startAt: null, lastAt: null, active: 0, pasteAfterLeave: 0, leftAt: null }); $("w-text").value = ""; try { localStorage.removeItem(wDraftKey()); } catch {} }
+const wShare = () => (W.typed + W.pasted ? W.typed / (W.typed + W.pasted) : 1);
+function wTouch() {
+  const now = Date.now();
+  if (W.startAt == null) W.startAt = now;
+  if (W.lastAt != null && now - W.lastAt < 60000) W.active += now - W.lastAt; // count gaps under a minute as working
+  W.lastAt = now;
+}
+function wRenderLive() {
+  const t = $("w-text").value, sh = wShare(), tot = W.typed + W.pasted;
+  $("w-live").innerHTML = `<span><b>${wordsOf(t)}</b> words</span><span><b>${Math.round(sh * 100)}%</b> typed by you</span><span><b>${W.pastes}</b> paste${W.pastes === 1 ? "" : "s"}</span><span><b>${W.revisions}</b> rewrite${W.revisions === 1 ? "" : "s"}</span><span><b>${Math.round(W.active / 60000)}</b> min writing</span>`
+    + `<span class="w-meter" title="typed vs pasted"><i class="typed" style="width:${tot ? sh * 100 : 0}%"></i><i class="pasted" style="width:${tot ? (1 - sh) * 100 : 0}%"></i></span>`;
+}
+function wNudge(text) { $("w-nudge-text").textContent = text; show("w-nudge", true); clearTimeout(wNudge.t); wNudge.t = setTimeout(() => show("w-nudge", false), 15000); }
+const wta = $("w-text");
+wta?.addEventListener("beforeinput", (e) => {
+  if (!wOn) return;
+  const it = e.inputType || "";
+  if (it === "insertFromPaste" || it === "insertFromDrop" || it === "insertFromYank") return; // counted in paste/drop
+  if (it.startsWith("delete")) { W.revisions++; wTouch(); return; }
+  if (it === "insertCompositionText") return; // counted when composition ends
+  if (it.startsWith("insert")) { W.typed += (e.data || "\n").length; wTouch(); }
+});
+wta?.addEventListener("compositionend", (e) => { if (wOn) { W.typed += (e.data || "").length; wTouch(); } });
+const wPaste = (n) => {
+  if (!n) return;
+  W.pasted += n; W.pastes++; W.biggestPaste = Math.max(W.biggestPaste, n); wTouch();
+  const fresh = W.leftAt && Date.now() - W.leftAt < 5 * 60000;
+  if (fresh) W.pasteAfterLeave += n;
+  if (n >= 200 && wordsOf($("w-text").value) < 80) wNudge("Big paste before your own draft. Try writing your first version yourself: people who draft first keep the ideas as their own.");
+  else if (n >= 400 && fresh) wNudge(`You came back from another tab with ${n} characters. Fine for quotes and notes. If it's AI text, rewrite it in your own words so you remember it.`);
+};
+wta?.addEventListener("paste", (e) => { if (wOn) { wPaste((e.clipboardData?.getData("text") || "").length); setTimeout(() => { wRenderLive(); wSaveDraft(); }, 0); } });
+wta?.addEventListener("drop", (e) => { if (wOn) wPaste((e.dataTransfer?.getData("text") || "").length); });
+wta?.addEventListener("input", () => { if (!wOn) return; wRenderLive(); clearTimeout(wta.t); wta.t = setTimeout(wSaveDraft, 800); });
+const wLeave = () => { if (!wOn || !wta.value) return; if (W.leftAt && Date.now() - W.leftAt < 1500) return; W.leaves++; W.leftAt = Date.now(); if (wordsOf(wta.value) < 50) W.leavesEarly++; };
+addEventListener("blur", wLeave);
+document.addEventListener("visibilitychange", () => { if (document.hidden) wLeave(); });
+function writerType() {
+  const sh = wShare(), edits = W.revisions / Math.max(1, W.pasted / 5); // rewrites per pasted word
+  if (sh >= 0.85) return ["lead", "Lead Author", "You wrote this yourself. The ideas are yours and you'll remember them."];
+  if (sh >= 0.6) return ["collab", "Collaborator", "Mostly your own writing, with some pasted parts. A healthy mix."];
+  if (sh >= 0.3 || edits >= 0.5) return ["drafter", "Drafter", "A lot was pasted in, then you reworked it. Try writing the first draft yourself next time."];
+  return ["vibe", "Vibe Writer", "Most of this was pasted, with few changes of your own. The research says this is when people stop feeling it's theirs and forget what it says."];
+}
+async function wFinish() {
+  const text = $("w-text").value;
+  if (wordsOf(text) < 20) return status("Write at least 20 words first.", true);
+  wOn = false;
+  const [cls, name, line] = writerType();
+  const sh = wShare();
+  $("w-type").className = "w-type " + cls;
+  $("w-type").innerHTML = `<span class="k">Your writer type for this piece</span><strong>${name}</strong><p>${esc(line)}</p><p><b>${Math.round(sh * 100)}%</b> typed by you · ${W.pastes} paste${W.pastes === 1 ? "" : "s"} (biggest ${W.biggestPaste} characters) · ${W.revisions} rewrite${W.revisions === 1 ? "" : "s"} · ${Math.max(1, Math.round(W.active / 60000))} min writing · left the page ${W.leaves} time${W.leaves === 1 ? "" : "s"}</p>`;
+  wResult = { text, share: sh, type: name, cls };
+  show("w-pad", false); show("w-done", true); show("w-recall", true); show("w-receipt", false);
+  status("Done. Answer the recall check to get your receipt.");
+}
+async function wReceipt(recall) {
+  if (!wResult) return;
+  const doc = ethers.sha256(ethers.toUtf8Bytes(wResult.text));
+  const body = {
+    receipt: "Brain Data Vault writing receipt", version: 1,
+    writer: S.address, signedAt: new Date().toISOString(), textSha256: doc, words: wordsOf(wResult.text),
+    typedByMePercent: Math.round(wResult.share * 100), typedChars: W.typed, pastedChars: W.pasted, pastes: W.pastes,
+    biggestPaste: W.biggestPaste, rewrites: W.revisions, minutesWriting: Math.max(1, Math.round(W.active / 60000)),
+    spanMinutes: W.startAt ? Math.max(1, Math.round((W.lastAt - W.startAt) / 60000)) : 0, leftPage: W.leaves, writerType: wResult.type,
+  };
+  const message = JSON.stringify(body);
+  const signature = await S.owner.signMessage(message);
+  const receipt = JSON.stringify({ ...body, signature }, null, 2);
+  $("w-receipt-text").textContent = receipt;
+  show("w-recall", false); show("w-receipt", true);
+  (checkins._w ||= []).push({ at: Date.now(), share: Math.round(wResult.share * 100), type: wResult.type, words: body.words, minutes: body.minutesWriting, recall });
+  if (checkins._w.length > 500) checkins._w.splice(0, checkins._w.length - 500);
+  await saveCheckins();
+  try { localStorage.removeItem(wDraftKey()); } catch {}
+  renderAuthor();
+  status(recall === "no" ? "Receipt ready. Tip: if you can't explain it without looking, read it once more and say the main point out loud." : "Receipt ready. It's signed with your vault key.");
+}
+function renderAuthor() {
+  const box = $("w-author"); if (!box) return;
+  const ws = checkins._w || [], ext = Object.entries(checkins._ext || {}).sort().slice(-7);
+  const extLine = (() => {
+    const t = ext.reduce((a, [, x]) => ({ typed: a.typed + x.typed, pasted: a.pasted + x.pasted, pastes: a.pastes + x.pastes, aiTyped: a.aiTyped + x.aiTyped, aiVisits: a.aiVisits + x.aiVisits }), { typed: 0, pasted: 0, pastes: 0, aiTyped: 0, aiVisits: 0 });
+    if (t.typed + t.pasted + t.aiTyped < 200) return "";
+    const own = Math.round((t.typed / Math.max(1, t.typed + t.pasted)) * 100), prompt = Math.round((t.aiTyped / Math.max(1, t.typed + t.aiTyped)) * 100);
+    return `<p><b>Across the web this week</b> (Chrome sensor): ${own}% of what went into your writing was typed by you, ${t.pastes} paste${t.pastes === 1 ? "" : "s"}. ${prompt}% of your typing went into AI chats${t.aiVisits ? ` over ${t.aiVisits} visit${t.aiVisits === 1 ? "" : "s"}` : ""}.${prompt >= 50 ? " You're now typing more to AI than writing yourself." : ""}</p>`;
+  })();
+  if (!ws.length) { box.innerHTML = extLine ? `<span class="k">You as an author</span>${extLine}` : ""; box.hidden = !extLine; return; }
+  const recent = ws.slice(-10), avgShare = Math.round(avg(recent.map((x) => x.share)));
+  const counts = {}; for (const x of recent) counts[x.type] = (counts[x.type] || 0) + 1;
+  const half = Math.floor(recent.length / 2), drift = recent.length >= 4 ? avg(recent.slice(half).map((x) => x.share)) - avg(recent.slice(0, half).map((x) => x.share)) : 0;
+  const recallNo = recent.filter((x) => x.recall === "no").length, vibeNo = recent.filter((x) => x.type === "Vibe Writer" && x.recall !== "yes").length;
+  const lines = [`Across your last ${recent.length} piece${recent.length === 1 ? "" : "s"} you typed <b>${avgShare}%</b> yourself. ${Object.entries(counts).map(([k, v]) => `${v} × ${esc(k)}`).join(", ")}.`];
+  if (drift <= -15) lines.push(`<b>You're drifting toward AI doing the writing</b> (down ${Math.round(-drift)} points). Next piece: write a messy first draft before opening any AI.`);
+  else if (drift >= 15) lines.push(`<b>You're writing more of your own work</b> (up ${Math.round(drift)} points). Keep it up.`);
+  if (vibeNo) lines.push(`${vibeNo} time${vibeNo === 1 ? "" : "s"} you mostly pasted and then couldn't fully explain the point. That's the pattern linked to forgetting your own work.`);
+  else if (recallNo) lines.push(`${recallNo} time${recallNo === 1 ? "" : "s"} you couldn't explain your point from memory. Reading it out loud once helps.`);
+  box.innerHTML = `<span class="k">You as an author</span><p>${lines.join(" ")}</p>${extLine}`;
+  box.hidden = false;
+}
+$("w-start")?.addEventListener("click", async () => {
+  wOn = true; show("w-intro", false); show("w-done", false); show("w-pad", true);
+  const had = await wLoadDraft(); wRenderLive(); wta.focus();
+  status(had ? "Your draft is back. Keep going." : "Write here. Only how you write is measured, never what.");
+});
+$("w-finish")?.addEventListener("click", wFinish);
+$("w-clear")?.addEventListener("click", () => { wReset(); wRenderLive(); wta.focus(); });
+$("w-recall")?.addEventListener("click", (e) => { const b = e.target.closest("[data-recall]"); if (b) wReceipt(b.dataset.recall).catch((err) => status(errText(err), true)); });
+$("w-copy")?.addEventListener("click", async () => { try { await navigator.clipboard.writeText($("w-receipt-text").textContent); status("Receipt copied."); } catch { status("Select the receipt text and copy it.", true); } });
+$("w-download")?.addEventListener("click", () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([$("w-receipt-text").textContent], { type: "application/json" })); a.download = "writing-receipt.json"; document.body.appendChild(a); a.click(); a.remove(); });
+$("w-again")?.addEventListener("click", () => { wReset(); wResult = null; show("w-done", false); show("w-intro", true); });
+$("w-show")?.addEventListener("click", () => { if (!wResult) return; wOn = true; show("w-done", false); show("w-pad", true); wRenderLive(); status("Your text is back. Keep editing, then finish again for a new receipt."); });
+
 // ---------- live mode ----------
 // Reads your rhythm while you write in the notepad: scores update as you type
 // and each stretch of typing is encrypted and saved without a click.
@@ -1060,6 +1199,12 @@ window.addEventListener("message", (e) => {
   if (e.source !== window || e.origin !== location.origin || !e.data || e.data.source !== "brainvault-ext" || e.data.type !== "pending") return;
   sensor.seen = true; sensor.total = Number(e.data.total) || 0; sensor.paused = Boolean(e.data.paused);
   renderSensor();
+  // Daily writing tallies from other sites (counts only), kept encrypted with your check-ins.
+  if (e.data.tallies && typeof e.data.tallies === "object" && S.dataKey) {
+    const clean = {}, n = (v) => Math.max(0, Math.min(1e7, Math.round(Number(v) || 0)));
+    for (const [day, t] of Object.entries(e.data.tallies).slice(-60)) if (/^\d{4}-\d\d-\d\d$/.test(day) && t) clean[day] = { typed: n(t.typed), pasted: n(t.pasted), pastes: n(t.pastes), aiTyped: n(t.aiTyped), aiVisits: n(t.aiVisits) };
+    if (JSON.stringify(clean) !== JSON.stringify(checkins._ext || {})) { checkins._ext = clean; saveCheckins(); renderAuthor(); }
+  }
   const items = Array.isArray(e.data.items) ? e.data.items.slice(0, 10) : [];
   if (!items.length || !S.owner || S.busy || live) return;
   act(async () => {
@@ -1082,6 +1227,7 @@ setInterval(pullSensor, 15000);
 // ---------- lock / unlock ----------
 function renderLocked() {
   stopCoach(false); if ($("checkin")) show("checkin", false);
+  if ($("w-pad")) { wOn = false; wResult = null; $("w-text").value = ""; Object.assign(W, { typed: 0, pasted: 0, pastes: 0, biggestPaste: 0, revisions: 0, leaves: 0, leavesEarly: 0, startAt: null, lastAt: null, active: 0, pasteAfterLeave: 0, leftAt: null }); show("w-pad", false); show("w-done", false); show("w-intro", true); }
   const wasLive = live; live = null;
   if (wasLive) { clearInterval(wasLive.timer); listen(wasLive.ta, wasLive.rec, false); wasLive.ta.value = ""; show("live-pad", false); }
   Object.assign(S, { owner: null, address: null, vault: null, dataKey: null, apps: [], sessions: [], events: [], selected: null, tampered: null, busy: false });

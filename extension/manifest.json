@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Brain Data Vault Sensor",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Measures your typing rhythm (key timing only, never the letters) and saves it, encrypted, to your Brain Data Vault.",
   "permissions": [
     "storage"

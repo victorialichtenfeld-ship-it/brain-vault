@@ -156,6 +156,36 @@
         <p class="hint" id="status" aria-live="polite">Your typing rhythm is the signal. Only key timing is recorded, never the letters.</p>
       </section>
 
+        <section class="panel write" id="write-panel">
+          <header><h2>Think-First writing</h2><span class="note">stay the author when AI is around</span></header>
+          <div id="w-intro">
+            <p class="lead-in">Write your essay, email or post here. The vault watches <b>how</b> you write (typing vs pasting, rewrites, leaving to check AI), never <b>what</b>, and tells you how much of it is really yours. When you're done you get a signed <b>"I wrote this" receipt</b> you own and can choose to share.</p>
+            <div class="row"><button type="button" class="primary" id="w-start">Start writing</button></div>
+          </div>
+          <div id="w-pad" hidden>
+            <textarea id="w-text" rows="10" placeholder="Start with your own first draft. Even a messy one keeps it yours." autocomplete="off" spellcheck="true"></textarea>
+            <div class="w-live" id="w-live"></div>
+            <div class="flowbar back" id="w-nudge" hidden><span class="flowdot"></span><span id="w-nudge-text"></span></div>
+            <div class="row"><button type="button" class="primary" id="w-finish">Finish and get receipt</button><button type="button" class="ghost small" id="w-clear">Start over</button></div>
+          </div>
+          <div id="w-done" hidden>
+            <div class="w-type" id="w-type"></div>
+            <div class="w-recall" id="w-recall">
+              <span class="k">Quick recall check</span>
+              <p>Your text is hidden. Without looking, could you explain your main point to a friend right now?</p>
+              <div class="coach-btns"><button type="button" class="ghost small" data-recall="yes">Yes, easily</button><button type="button" class="ghost small" data-recall="partly">Partly</button><button type="button" class="ghost small" data-recall="no">Not really</button></div>
+            </div>
+            <div class="receipt" id="w-receipt" hidden>
+              <span class="k">Your signed receipt</span>
+              <pre id="w-receipt-text"></pre>
+              <div class="coach-btns"><button type="button" class="primary small" id="w-copy">Copy receipt</button><button type="button" class="ghost small" id="w-download">Download</button><a class="ghost-link" href="verify.html" target="_blank" rel="noopener">How others check it &rarr;</a></div>
+              <p class="hint">Signed with your vault key. It proves the writing <b>process</b> for this exact text without revealing the text. Anyone with the receipt and the text can check it on the verify page. Process evidence, not a lie detector: share it only if you want to.</p>
+            </div>
+            <div class="row"><button type="button" class="ghost small" id="w-again">Write something new</button><button type="button" class="ghost small" id="w-show">Show my text again</button></div>
+          </div>
+          <div class="author" id="w-author" hidden></div>
+        </section>
+
         <section class="panel" id="trend-panel">
           <header><h2>Your trend</h2><span class="note">each session against your own normal</span></header>
           <div class="legend" id="trend-legend" hidden><span><i style="background:var(--s1)"></i>Focus</span><span><i style="background:var(--s2)"></i>Fatigue</span><span><i style="background:var(--s3)"></i>Stress</span></div>

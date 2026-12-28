@@ -20,7 +20,7 @@
       if (e.source !== window || e.origin !== location.origin || !e.data || e.data.source !== "brainvault-page") return;
       if (e.data.type === "pull") {
         const r = await send({ type: "pending" });
-        if (r) window.postMessage({ source: "brainvault-ext", type: "pending", items: r.items, total: r.total, paused: r.paused }, location.origin);
+        if (r) window.postMessage({ source: "brainvault-ext", type: "pending", items: r.items, total: r.total, paused: r.paused, tallies: r.tallies }, location.origin);
       } else if (e.data.type === "ack") {
         await send({ type: "ack" }); // removes the oldest waiting recording
       }
@@ -40,6 +40,23 @@
 
   const secret = (t) => Boolean(t && t.tagName === "INPUT" && t.type === "password");
 
+  // Writing tallies for Think-First: how many keys you typed vs how much you
+  // pasted, and how much you typed into AI chat sites. Counts and sizes only:
+  // never the pasted text, never which page (only "an AI chat site" or not).
+  const AI_HOSTS = ["chatgpt.com", "chat.openai.com", "claude.ai", "gemini.google.com", "copilot.microsoft.com", "perplexity.ai", "www.perplexity.ai", "poe.com", "chat.deepseek.com", "chat.mistral.ai", "grok.com"];
+  const onAI = AI_HOSTS.includes(location.hostname);
+  const tally = { typed: 0, pasted: 0, pastes: 0, aiTyped: 0, aiVisits: 0 };
+  let tallyDirty = false;
+  const sendTally = () => { if (!tallyDirty || paused) return; send({ type: "tally", t: { ...tally } }); for (const k in tally) tally[k] = 0; tallyDirty = false; };
+  if (onAI && window.top === window) { tally.aiVisits = 1; tallyDirty = true; }
+  setInterval(sendTally, 10000);
+  window.addEventListener("paste", (e) => {
+    if (paused || !e.isTrusted || secret(e.target)) return;
+    const n = (e.clipboardData && e.clipboardData.getData("text") || "").length; // size only
+    if (!n || onAI) return; // pasting into an AI chat is giving it context, not writing
+    tally.pasted += n; tally.pastes++; tallyDirty = true;
+  }, true);
+
   function flush() {
     const d = { v: 1, kind: "typing", source: "extension", at: Date.now(), keys, backspaces, durationMs: Math.round(last - t0), flight, dwell, mouse: { dist: Math.round(mouse.dist), turns: mouse.turns } };
     reset();
@@ -55,6 +72,7 @@
   window.addEventListener("keydown", (e) => {
     if (paused || e.repeat || !e.isTrusted) return;
     if (secret(e.target)) { prev = null; return; } // nothing from password fields, not even timing
+    if (e.key && e.key.length === 1) { if (onAI) tally.aiTyped++; else tally.typed++; tallyDirty = true; }
     const now = performance.now();
     if (t0 === null) t0 = now;
     keys++;
@@ -79,5 +97,5 @@
     }
     mouse.x = e.clientX; mouse.y = e.clientY;
   }, true);
-  window.addEventListener("pagehide", () => { if (keys >= MIN_KEYS) flush(); });
+  window.addEventListener("pagehide", () => { if (keys >= MIN_KEYS) flush(); sendTally(); });
 })();

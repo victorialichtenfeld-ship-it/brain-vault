@@ -25,11 +25,25 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     });
     return;
   }
+  if (msg.type === "tally" && msg.t) {
+    // Daily writing totals (counts only), kept 60 days, handed to the vault page.
+    inOrder(async () => {
+      const { tallies = {}, paused = false } = await chrome.storage.local.get(["tallies", "paused"]);
+      if (paused) return;
+      const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const t = tallies[day] || { typed: 0, pasted: 0, pastes: 0, aiTyped: 0, aiVisits: 0 };
+      for (const k of Object.keys(t)) t[k] += Math.max(0, Math.min(1e7, Number(msg.t[k]) || 0));
+      tallies[day] = t;
+      for (const k of Object.keys(tallies).sort().slice(0, -60)) delete tallies[k];
+      await chrome.storage.local.set({ tallies });
+    });
+    return;
+  }
   if (!fromVault(sender)) return;
   if (msg.type === "pending") {
     inOrder(async () => {
-      const { pending = [], paused = false } = await chrome.storage.local.get(["pending", "paused"]);
-      reply({ items: pending.slice(0, BATCH), total: pending.length, paused });
+      const { pending = [], paused = false, tallies = {} } = await chrome.storage.local.get(["pending", "paused", "tallies"]);
+      reply({ items: pending.slice(0, BATCH), total: pending.length, paused, tallies });
     });
     return true;
   }
