@@ -83,6 +83,20 @@
 
     <div class="wrap" id="app" hidden>
 
+      <section class="panel today" id="today">
+        <div class="today-main">
+          <div class="today-ring" id="today-ring" style="--p:0"><b id="today-score">–</b><span>readiness</span></div>
+          <div class="today-text">
+            <span class="k" id="today-k">Brain readiness · today</span>
+            <strong id="today-title">Unlocks after 4 readings</strong>
+            <p id="today-tip" class="hint">Take a reading now and then at different times. After 4, you get one score each day, like a fitness tracker for your brain.</p>
+            <div class="today-progress" id="today-progress"><i style="width:0%"></i></div>
+          </div>
+        </div>
+        <div id="burnout" class="burnout" hidden></div>
+        <div class="today-spark" id="today-spark" hidden></div>
+      </section>
+
       <section class="panel" id="coins" hidden>
         <header><h2>Get free test coins</h2><span class="note">the automatic ones did not come through</span></header>
         <p>Every save is written to a public test blockchain, which takes a tiny fee in test coins. They are free and worth nothing.</p>

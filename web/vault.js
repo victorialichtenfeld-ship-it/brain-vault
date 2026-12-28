@@ -514,6 +514,7 @@ async function loadTrend() {
   drawTrend();
   renderReport(trendPts);
   if (trendPts.length) renderWorks(trendPts); else if ($("works")) $("works").hidden = true;
+  renderToday(trendPts, rows.length);
   renderAccuracy(rows);
   renderHabit();
 }
@@ -641,6 +642,69 @@ $("remind")?.addEventListener("click", () => {
 {
   const adv = $("advanced"), k = "brainvault.advanced";
   if (adv) { try { adv.open = localStorage.getItem(k) === "1"; } catch {} adv.addEventListener("toggle", () => { try { localStorage.setItem(k, adv.open ? "1" : "0"); } catch {} }); }
+}
+// ---------- brain readiness: one number a day ----------
+// Like a fitness tracker's readiness score, from your own readings: high focus,
+// low fatigue and low stress against your normal. 50 is an ordinary day for you.
+const readinessOf = (p) => pct(0.45 * p.focus + 0.3 * (100 - p.fatigue) + 0.25 * (100 - p.stress));
+const dayKey = (ts) => new Date(ts * 1000).toDateString();
+function dailyReadiness(pts) {
+  const days = {};
+  for (const p of pts) (days[dayKey(p.at)] ||= []).push(p);
+  return Object.entries(days).map(([k, ps]) => ({
+    day: k, at: ps[0].at, n: ps.length, score: Math.round(avg(ps.map(readinessOf))),
+    fatigue: avg(ps.map((p) => p.fatigue)), stress: avg(ps.map((p) => p.stress)),
+  })).sort((a, b) => a.at - b.at);
+}
+// Early sign of burnout: tiredness and stress above your normal for most of the
+// last week, or readiness sliding well below the two weeks before.
+function burnoutRisk(days) {
+  const now = Date.now() / 1000, D = 86400;
+  const wk = days.filter((d) => d.at > now - 7 * D), before = days.filter((d) => d.at <= now - 7 * D && d.at > now - 21 * D);
+  if (wk.length < 3) return null;
+  const highDays = wk.filter((d) => d.fatigue >= 58 && d.stress >= 55).length;
+  const drop = before.length >= 3 ? avg(before.map((d) => d.score)) - avg(wk.map((d) => d.score)) : 0;
+  if (highDays >= Math.ceil(wk.length * 0.6)) return { why: `Tired and stressed above your normal on ${highDays} of your last ${wk.length} days.` };
+  if (drop >= 12) return { why: `Your readiness dropped ${Math.round(drop)} points compared with the two weeks before.` };
+  return null;
+}
+function renderToday(pts, nRows) {
+  if (!$("today")) return;
+  const ring = $("today-ring");
+  if (!pts.length) {
+    const have = Math.min(nRows, BASELINE_MIN + 1), need = BASELINE_MIN + 1;
+    $("today-score").textContent = "–"; ring.style.setProperty("--p", (have / need) * 100); ring.className = "today-ring";
+    $("today-k").textContent = "Brain readiness";
+    $("today-title").textContent = have ? `${have} of ${need} readings. Almost there.` : "Unlocks after 4 readings";
+    $("today-tip").textContent = "Take readings at different times of day. After 4, you get one score each day, like a fitness tracker for your brain, plus a plan for the day.";
+    $("today-progress").hidden = false; $("today-progress").firstElementChild.style.width = `${(have / need) * 100}%`;
+    $("burnout").hidden = true; $("today-spark").hidden = true;
+    return;
+  }
+  $("today-progress").hidden = true;
+  const days = dailyReadiness(pts), last = days[days.length - 1], isToday = last.day === new Date().toDateString();
+  const sc = last.score, prev = days.length > 1 ? days[days.length - 2].score : null;
+  ring.style.setProperty("--p", sc); ring.className = "today-ring " + (sc >= 60 ? "great" : sc < 42 ? "low" : "");
+  $("today-score").textContent = sc;
+  $("today-k").textContent = `Brain readiness · ${isToday ? "today" : "last reading " + new Date(last.at * 1000).toLocaleDateString(undefined, { weekday: "long" })}${prev != null ? ` · ${sc === prev ? "same as the day before" : `${sc > prev ? "+" : ""}${sc - prev} vs the day before`}` : ""}`;
+  const sharp = bestOf(pts, (p) => dayPart(p.at));
+  const [title, tip] = sc >= 60 ? ["Great day for hard work", `Put your hardest task first${sharp ? `, ideally in the ${sharp[0]} when you're sharpest` : ""}. Protect the time: notifications off.`]
+    : sc >= 42 ? ["A normal day", `Steady work is fine. Take a short break every hour${sharp ? ` and save deep work for the ${sharp[0]}` : ""}.`]
+    : ["Take it easy today", "Lighter tasks, more breaks, and an earlier night. Pushing hard on a low day usually costs you tomorrow."];
+  $("today-title").textContent = isToday ? title : `${title} (from your last reading)`;
+  $("today-tip").textContent = isToday ? tip : "Take a reading to get today's score.";
+  const risk = burnoutRisk(days);
+  $("burnout").hidden = !risk;
+  if (risk) $("burnout").innerHTML = `<strong>Burnout warning</strong><p>${esc(risk.why)} This is how burnout usually starts. Act now, before it hits:</p><ul><li>Pick one evening this week with no work at all.</li><li>Sleep 30 minutes earlier for 3 nights.</li><li>Take the break when the vault suggests it.</li></ul><p class="hint">An early sign from your typing, not a diagnosis. If you feel this way for weeks, talk to someone you trust or a doctor.</p>`;
+  // last 14 days
+  const D = 86400, end = Math.floor(Date.now() / 1000), cells = [];
+  for (let i = 13; i >= 0; i--) { const k = new Date((end - i * D) * 1000).toDateString(); cells.push(days.find((d) => d.day === k) || null); }
+  if (cells.filter(Boolean).length >= 2) {
+    const W = 280, H = 70, x = (i) => 6 + (i / 13) * (W - 12), y = (v) => H - 8 - (v / 100) * (H - 16);
+    const pts2 = cells.map((c, i) => (c ? [x(i), y(c.score)] : null)).filter(Boolean);
+    $("today-spark").innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="Readiness, last 14 days"><line x1="0" x2="${W}" y1="${y(50)}" y2="${y(50)}" stroke="currentColor" stroke-opacity="0.18" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/><polyline fill="none" stroke="#ecebe6" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" points="${pts2.map((p) => p.join(",")).join(" ")}"/></svg><div class="lbl"><span>14 days ago</span><span>Readiness · 50 = your normal</span><span>Today</span></div>`;
+    $("today-spark").hidden = false;
+  } else $("today-spark").hidden = true;
 }
 function insight(pts) {
   const groups = {};
