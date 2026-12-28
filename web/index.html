@@ -146,6 +146,7 @@
         <div id="live-pad" class="wrap" hidden>
           <label>Live mode: write here like a notepad. Scores update as you type and save themselves when you pause. Only the timing of your keys is recorded, never the letters.
             <textarea id="live-text" rows="6" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
+          <div class="flowbar" id="flowbar" hidden><span class="flowdot"></span><span id="flow-text"></span></div>
         </div>
         <div class="actions">
           <button class="primary" type="button" id="rec">Take a reading</button>
@@ -165,6 +166,11 @@
             <div class="report-head"><span class="k">Weekly report</span><button type="button" class="ghost small" id="report-copy">Copy report</button></div>
             <div class="strip" id="report-stats"></div>
             <p class="hint" id="report-note"></p>
+          </div>
+          <div id="fcost" class="works fcost">
+            <span class="k">Focus cost · measured on you</span>
+            <div class="fc-stats" id="fc-stats"></div>
+            <p class="hint" id="fc-note">Write in <b>Live mode</b>. When you leave to check your phone or another tab and come back, the vault measures how long <em>you</em> take to get back into your focused rhythm. No other app measures this. Everyone else just assumes 23 minutes.</p>
           </div>
           <div id="works" class="works" hidden>
             <span class="k">What works for you</span>

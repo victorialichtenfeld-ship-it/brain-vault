@@ -515,6 +515,7 @@ async function loadTrend() {
   renderReport(trendPts);
   if (trendPts.length) renderWorks(trendPts); else if ($("works")) $("works").hidden = true;
   renderToday(trendPts, rows.length);
+  renderFocusCost();
   renderAccuracy(rows);
   renderHabit();
 }
@@ -849,6 +850,118 @@ function capture() {
   });
 }
 
+// ---------- focus cost and flow ----------
+// While you write in live mode, the vault notices when you leave (another tab,
+// another app, your phone) and measures, from your own key rhythm, how long it
+// takes you to get back to the rhythm you had before you left. It also spots
+// stretches of steady, unbroken typing: flow. All of it stays on this device.
+const FT = { WIN: 20, PRE: 40, MIN_AWAY_MS: 2000, CAP_MS: 30 * 60000 };
+let ft = null;
+function rhythmOf(times) {
+  const f = []; for (let i = 1; i < times.length; i++) { const g = times[i] - times[i - 1]; if (g <= 2000) f.push(g); }
+  if (f.length < 5) return null;
+  const m = avg(f); return { gap: median(f), cv: m ? std(f) / m : 0 };
+}
+function ftStart(ta) {
+  ft = { times: [], pending: null, flowSince: null, keyAt: -1e9, ta };
+  ft.onKey = (e) => { if (e.repeat) return; ft.keyAt = performance.now(); ftKey(ft.keyAt); };
+  ft.onInput = () => { const now = performance.now(); if (now - ft.keyAt > 80) ftKey(now); };
+  ta.addEventListener("keydown", ft.onKey); ta.addEventListener("input", ft.onInput);
+}
+function ftStop() {
+  if (!ft) return;
+  if (ft.pending?.returnAt) ftRecord(ft.pending, performance.now(), false);
+  ft.ta.removeEventListener("keydown", ft.onKey); ft.ta.removeEventListener("input", ft.onInput);
+  ft = null; show("flowbar", false); document.title = "Brain Data Vault";
+}
+function ftKey(now) {
+  ft.times.push(now); if (ft.times.length > 600) ft.times.splice(0, ft.times.length - 600);
+  const p = ft.pending;
+  if (p?.returnAt) {
+    const since = ft.times.filter((t) => t >= p.returnAt);
+    if (since.length >= FT.WIN) {
+      const r = rhythmOf(since.slice(-FT.WIN));
+      if (r && r.cv <= p.pre.cv * 1.2 + 0.05 && r.gap <= p.pre.gap * 1.25) ftRecord(p, since[since.length - FT.WIN], true);
+    }
+  }
+}
+function ftLeave() {
+  if (!ft || ft.pending) return;
+  const now = performance.now(), recent = ft.times.filter((t) => t > now - 90000);
+  const pre = recent.length >= 25 ? rhythmOf(ft.times.slice(-FT.PRE)) : null;
+  ft.pending = pre ? { leaveAt: now, pre } : { leaveAt: now, pre: null };
+  ft.flowSince = null;
+}
+function ftReturn() {
+  if (!ft || !ft.pending || ft.pending.returnAt) return;
+  const now = performance.now(), p = ft.pending, away = now - p.leaveAt;
+  if (!p.pre || away < FT.MIN_AWAY_MS) { ft.pending = null; return; } // wasn't working yet, or just a blink
+  p.returnAt = now; p.away = away;
+  flowBar(`Welcome back (away ${fmtDur(away)}). Measuring how long it takes you to get back into rhythm…`, true);
+}
+function ftRecord(p, recoveredAt, ok) {
+  const cost = Math.min(FT.CAP_MS, Math.max(0, recoveredAt - p.returnAt));
+  ft.pending = null;
+  (checkins._sw ||= []).push({ at: Date.now(), away: Math.round(p.away), cost: Math.round(cost), ok });
+  if (checkins._sw.length > 1000) checkins._sw.splice(0, checkins._sw.length - 1000);
+  if (S.dataKey) saveCheckins();
+  if (ok && cost < 3000) { flowBar("Straight back into rhythm. That switch cost you almost nothing.", true); status(`You got straight back into rhythm after that switch. See "Focus cost" for your average.`); }
+  else if (ok) { flowBar(`Back in rhythm. That switch cost you ${fmtDur(cost)} of focus.`, true); status(`That switch cost you ${fmtDur(cost)} to get back into rhythm. See "Focus cost" for your average.`); }
+  renderFocusCost();
+}
+// Flow: three minutes or more of steady typing with no long breaks, at or
+// steadier than your usual rhythm.
+function ftFlowTick() {
+  if (!ft || ft.pending) return;
+  const now = performance.now(), last3 = ft.times.filter((t) => t > now - 180000);
+  const gaps = last3.slice(1).map((t, i) => t - last3[i]), longest = Math.max(0, ...gaps, now - (ft.times[ft.times.length - 1] ?? now));
+  const r = rhythmOf(ft.times.slice(-60)), usual = live?.base?.rhythm?.m;
+  const steady = r && r.cv <= (usual ? usual + 0.05 : 0.65);
+  if (last3.length >= 60 && longest < 20000 && steady) {
+    ft.flowSince ??= last3[0];
+    const mins = Math.floor((now - ft.flowSince) / 60000);
+    flowBar(`In flow${mins ? ` for ${mins} min` : ""}. Don't switch now. ${focusCostLine()}`, false);
+    document.title = `● Flow · Brain Data Vault`;
+  } else if (ft.flowSince) {
+    const mins = (now - ft.flowSince) / 60000;
+    if (mins >= 1) { (checkins._flow ||= []).push({ at: Date.now(), mins: Math.round(mins * 10) / 10 }); if (S.dataKey) saveCheckins(); renderFocusCost(); }
+    ft.flowSince = null; show("flowbar", false); document.title = "Brain Data Vault";
+  }
+}
+function flowBar(text, back) { $("flow-text").textContent = text; $("flowbar").classList.toggle("back", back); show("flowbar", true); }
+const fmtDur = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ""}`; };
+function focusCostLine() {
+  const sw = (checkins._sw || []).filter((x) => x.ok);
+  return sw.length >= 2 ? `A switch costs you about ${fmtDur(median(sw.map((x) => x.cost)))}.` : "";
+}
+addEventListener("blur", ftLeave);
+addEventListener("focus", ftReturn);
+document.addEventListener("visibilitychange", () => (document.hidden ? ftLeave() : ftReturn()));
+function renderFocusCost() {
+  if (!$("fcost")) return;
+  const all = checkins._sw || [], ok = all.filter((x) => x.ok), today = new Date().toDateString();
+  const isToday = (x) => new Date(x.at).toDateString() === today;
+  const flowToday = (checkins._flow || []).filter(isToday).reduce((t, x) => t + x.mins, 0);
+  if (!all.length && !flowToday) { $("fc-stats").innerHTML = ""; return; }
+  const tile = (k, v, sub) => `<div class="stat"><span class="k">${k}</span><span class="v">${v}</span><span class="sub">${sub}</span></div>`;
+  const per = ok.length ? median(ok.map((x) => x.cost)) : null, tdy = all.filter(isToday);
+  const lost = tdy.reduce((t, x) => t + x.cost, 0);
+  const short = ok.filter((x) => x.away < 60000), long = ok.filter((x) => x.away >= 60000);
+  $("fc-stats").innerHTML = tile("Per switch", per != null ? fmtDur(per) : "–", ok.length ? `your median, ${ok.length} switch${ok.length === 1 ? "" : "es"}` : "no recovery measured yet")
+    + tile("Lost today", fmtDur(lost), `${tdy.length} switch${tdy.length === 1 ? "" : "es"} today`)
+    + tile("Flow today", `${Math.round(flowToday)} min`, "steady, unbroken focus");
+  const lines = [];
+  if (per != null) lines.push(`Every time you leave, it takes you about <b>${fmtDur(per)}</b> to get back into rhythm.`);
+  if (short.length >= 2 && long.length >= 2) {
+    const a = median(short.map((x) => x.cost)), b = median(long.map((x) => x.cost));
+    lines.push(b > a * 1.3 ? `Quick checks (under a minute) cost you ${fmtDur(a)}; longer breaks cost ${fmtDur(b)}. If you must check, keep it short.`
+      : `Even a quick check costs you ${fmtDur(a)}, about as much as a long break (${fmtDur(b)}). Batch your checks instead of glancing often.`);
+  }
+  if (tdy.length >= 3 && per != null) lines.push(`Checking messages once an hour instead of ${tdy.length} times would have saved you about ${fmtDur(Math.max(0, lost - per))} today.`);
+  if (!lines.length) lines.push("Keep writing in Live mode. Your personal numbers get sharper with every switch.");
+  $("fc-note").innerHTML = lines.join(" ");
+}
+
 // ---------- live mode ----------
 // Reads your rhythm while you write in the notepad: scores update as you type
 // and each stretch of typing is encrypted and saved without a click.
@@ -857,6 +970,7 @@ async function startLive() {
   if (live || S.busy || !S.owner) return;
   const ta = $("live-text"), rec = recorder();
   live = { rec, ta, base: await baseline(-1), saved: 0, timer: setInterval(tickLive, 1000) };
+  ftStart(ta);
   listen(ta, rec, true);
   ta.value = "";
   show("live-pad", true);
@@ -870,6 +984,7 @@ function stopLive(note) {
   if (!live) return;
   const { rec, ta, timer, saved } = live;
   clearInterval(timer);
+  ftStop();
   listen(ta, rec, false);
   const rest = S.owner && !S.busy && !note && rec.keys >= LIVE_MIN_KEYS ? rec.take() : null;
   live = null;
@@ -885,6 +1000,7 @@ function stopLive(note) {
 }
 function tickLive() {
   if (!live) return;
+  ftFlowTick();
   const { rec } = live, n = rec.keys;
   if (n >= MIN_KEYS) {
     const d = rec.peek();
@@ -1023,8 +1139,12 @@ async function start(wallet) {
   status(HINT);
   await loadCheckins();
   await refresh();
-  if (S.sessions.length) select(S.sessions[S.sessions.length - 1].id);
-  else drawMessage("No readings yet", "--muted");
+  if (S.sessions.length) {
+    const lastS = S.sessions[S.sessions.length - 1];
+    select(lastS.id);
+    // Show your latest reading right away instead of the encrypted scramble.
+    if (lastS.local) { try { await reveal(lastS); label("your last reading", "ok"); status("Welcome back. This is your last reading. Take a new one to see how you are now."); } catch { /* altered copy stays shown as altered */ } }
+  } else drawMessage("No readings yet", "--muted");
   bumpIdle();
   renderSensor();
   pullSensor();
