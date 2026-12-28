@@ -97,6 +97,42 @@
         <div class="today-spark" id="today-spark" hidden></div>
       </section>
 
+      <section class="panel now" id="now-panel">
+        <header><h2>Right now</h2><span class="note">your head + your body &rarr; what to do</span></header>
+        <div class="now-inputs">
+          <div class="now-in" id="in-mood">
+            <span class="k">1 · How do you feel?</span>
+            <div class="mood-grid" id="mood-grid"></div>
+          </div>
+          <div class="now-in" id="in-heart">
+            <span class="k">2 · Heart <span class="muted">(60 s, no strap)</span></span>
+            <p class="now-val" id="hr-last">Fingertip on your phone's back camera.</p>
+            <button type="button" class="ghost small" id="hr-start">Measure heart</button>
+          </div>
+          <div class="now-in" id="in-brain">
+            <span class="k">3 · Brain waves <span class="muted">(headband)</span></span>
+            <p class="now-val" id="eeg-last">Connect a Muse headband to read your brain waves live.</p>
+            <button type="button" class="ghost small" id="eeg-start">Connect headband</button>
+          </div>
+        </div>
+        <div class="hr-pad" id="hr-pad" hidden>
+          <video id="hr-video" playsinline muted></video>
+          <div class="hr-main"><b id="hr-bpm">--</b><span>bpm</span></div>
+          <canvas id="hr-wave" width="600" height="110" aria-label="Your pulse wave"></canvas>
+          <p id="hr-msg" class="hint">Cover the camera (and flash) completely with a fingertip. Press lightly and keep still.</p>
+          <div class="today-progress"><i id="hr-prog" style="width:0%"></i></div>
+          <div class="row"><button type="button" class="ghost small" id="hr-stop">Cancel</button></div>
+        </div>
+        <div class="eeg-pad" id="eeg-pad" hidden>
+          <div class="eeg-bars" id="eeg-bars"></div>
+          <p id="eeg-msg" class="hint"></p>
+          <div class="today-progress"><i id="eeg-prog" style="width:0%"></i></div>
+          <div class="row"><button type="button" class="ghost small" id="eeg-stop">Stop</button></div>
+        </div>
+        <div class="split-card" id="now-split" hidden></div>
+        <div class="rec-card" id="now-rec"></div>
+      </section>
+
       <section class="panel" id="coins" hidden>
         <header><h2>Get free test coins</h2><span class="note">the automatic ones did not come through</span></header>
         <p>Every save is written to a public test blockchain, which takes a tiny fee in test coins. They are free and worth nothing.</p>

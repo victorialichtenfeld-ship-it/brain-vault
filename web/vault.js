@@ -367,6 +367,11 @@ const COACH = {
   break: { title: "Break", secs: 300, text: "Stand up, look at something far away, drink some water. This tab will tell you when it's time." },
   sprint: { title: "10-minute sprint", secs: 600, text: "One small task only. Close everything else." },
   deep: { title: "Focus block", secs: 1500, text: "Your hardest task. Notifications off. Record a session afterwards to see how it went." },
+  sigh: { title: "Cyclic sighing", secs: 300, text: "Two breaths in through the nose, one long breath out through the mouth.", pattern: [["in", 2000, "Breathe in through your nose…"], ["in", 1000, "…and a little more"], ["out", 6000, "Long, slow breath out through your mouth"]] },
+  walk: { title: "Walk outside", secs: 600, text: "Phone in your pocket. Look around, not down. Come back and take a reading." },
+  nap: { title: "10-minute nap", secs: 600, text: "Lie down, close your eyes. Even if you don't fall asleep, it helps. This tab will tell you when." },
+  dump: { title: "Brain dump", secs: 120, text: "Write down every open loop in your head: tasks, worries, ideas. Don't sort, just dump." },
+  move: { title: "Move", secs: 120, text: "Stairs, squats, a fast walk around the room. Get your heart up a little." },
 };
 let coach = null;
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -383,7 +388,11 @@ function startCoach(key) {
   $("breath").hidden = key !== "breathe";
   $("coach-stop").textContent = "Stop";
   show("coach", true);
-  if (key === "breathe") {
+  if (c.pattern) {
+    const b = $("breath"); $("breath").hidden = false;
+    const step = (i) => { if (!coach) return; const [cls, ms, t] = c.pattern[i % c.pattern.length]; b.className = "breath " + cls; $("coach-text").textContent = t; coach.breath = setTimeout(() => step(i + 1), ms); };
+    step(0);
+  } else if (key === "breathe") {
     const b = $("breath");
     const cycle = (inhale) => { if (!coach) return; b.className = "breath " + (inhale ? "in" : "out"); $("coach-text").textContent = inhale ? "Breathe in…" : "Breathe out slowly…"; coach.breath = setTimeout(() => cycle(!inhale), inhale ? 4000 : 6000); };
     cycle(true);
@@ -518,6 +527,7 @@ async function loadTrend() {
   renderFocusCost();
   renderAuthor();
   renderLab();
+  renderNow();
   renderAccuracy(rows);
   renderHabit();
 }
@@ -1202,6 +1212,283 @@ $("lab-test-body")?.addEventListener("click", async (e) => {
   } else if (e.target.id === "lab-test-stop") { delete checkins._test; await saveCheckins(); renderLabTest(); }
 });
 
+// ---------- right now: heart (camera), brain waves (headband), mood, coach ----------
+// Heart: photoplethysmography. A fingertip over the camera and flash turns red;
+// each heartbeat pushes blood in and the red dims slightly. Beats -> heart rate
+// and RMSSD (the HRV number wearables use). Camera PPG on phones is validated
+// against ECG for heart rate and short-term HRV at rest (e.g. Plews 2017,
+// Coppetti 2017). Brain waves: Muse headbands stream raw EEG over Bluetooth;
+// we compute band power and the classic engagement index beta/(alpha+theta)
+// (Pope 1995, NASA). Everything stays on this device, encrypted.
+const FRESH = 3 * 3600 * 1000;
+const lastOf = (list, ms = FRESH) => { const x = (checkins[list] || []).at(-1); return x && Date.now() - x.at < ms ? x : null; };
+// ----- heart -----
+function ppgAnalyze(samples) {
+  // samples: [{t (ms), v (red brightness), ok (finger on)}]
+  const okFrac = samples.length ? samples.filter((s) => s.ok).length / samples.length : 0;
+  const S2 = samples.filter((s) => s.ok);
+  if (S2.length < 60) return { quality: "none", okFrac };
+  const t = S2.map((s) => s.t), y = S2.map((s) => -s.v); // blood in = darker red, so flip
+  const smooth = (arr, ms) => arr.map((_, i) => { let s = 0, n = 0; for (let j = i; j >= 0 && t[i] - t[j] <= ms; j--) { s += arr[j]; n++; } for (let j = i + 1; j < arr.length && t[j] - t[i] <= ms; j++) { s += arr[j]; n++; } return s / n; });
+  const trend = smooth(y, 750), d = y.map((v, i) => v - trend[i]), z = smooth(d, 70);
+  const peaks = [];
+  for (let i = 1; i < z.length - 1; i++) {
+    if (!(z[i] > 0 && z[i] >= z[i - 1] && z[i] > z[i + 1])) continue;
+    let top = true; for (let j = i - 1; j >= 0 && t[i] - t[j] < 280; j--) if (z[j] > z[i]) top = false;
+    for (let j = i + 1; j < z.length && t[j] - t[i] < 280; j++) if (z[j] > z[i]) top = false;
+    if (!top) continue;
+    // parabolic fit through 3 points for sub-frame beat timing (30 fps is coarse for HRV)
+    const a = z[i - 1], b = z[i], c = z[i + 1], den = a - 2 * b + c, off = den ? 0.5 * (a - c) / den : 0;
+    const dt = off >= 0 ? t[i + 1] - t[i] : t[i] - t[i - 1];
+    peaks.push(t[i] + Math.max(-0.5, Math.min(0.5, off)) * dt);
+  }
+  const rr = peaks.slice(1).map((p, i) => p - peaks[i]).filter((x) => x > 330 && x < 1500);
+  if (rr.length < 8) return { quality: "none", okFrac, beats: peaks.length };
+  const med = [...rr].sort((a, b) => a - b)[rr.length >> 1];
+  const good = rr.map((x) => Math.abs(x - med) <= 0.22 * med);
+  const clean = rr.filter((_, i) => good[i]);
+  const diffs = []; for (let i = 1; i < rr.length; i++) if (good[i] && good[i - 1]) diffs.push(rr[i] - rr[i - 1]);
+  const bpm = Math.round(60000 / avg(clean)), rmssd = diffs.length >= 5 ? Math.round(Math.sqrt(avg(diffs.map((x) => x * x)))) : null;
+  const frac = clean.length / rr.length;
+  const quality = okFrac >= 0.9 && frac >= 0.85 && clean.length >= 30 ? "good" : okFrac >= 0.75 && frac >= 0.7 && clean.length >= 15 ? "ok" : "poor";
+  return { bpm, rmssd, quality, beats: clean.length, okFrac, frac };
+}
+let hr = null;
+async function hrStart() {
+  if (!navigator.mediaDevices?.getUserMedia) return status("This browser can't use the camera.", true);
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 } }, audio: false }); }
+  catch { return status("Camera blocked. Allow the camera for this site and try again.", true); }
+  const track = stream.getVideoTracks()[0];
+  try { await track.applyConstraints({ advanced: [{ torch: true }] }); } catch { /* no flash control (e.g. iPhone): room light through the finger still works */ }
+  const v = $("hr-video"); v.srcObject = stream; await v.play().catch(() => {});
+  const cv = document.createElement("canvas"); cv.width = 32; cv.height = 24; const cx = cv.getContext("2d", { willReadFrequently: true });
+  hr = { stream, samples: [], t0: null, done: false, DUR: 60000 };
+  show("hr-pad", true); $("hr-bpm").textContent = "--"; $("hr-pad").scrollIntoView({ block: "nearest" });
+  const frame = (now) => {
+    if (!hr || hr.done) return;
+    cx.drawImage(v, 0, 0, 32, 24);
+    const px = cx.getImageData(0, 0, 32, 24).data; let r = 0, g = 0, b = 0;
+    for (let i = 0; i < px.length; i += 4) { r += px[i]; g += px[i + 1]; b += px[i + 2]; }
+    const n = px.length / 4; r /= n; g /= n; b /= n;
+    const ok = r > 60 && r > 1.6 * g && r > 1.6 * b;
+    if (ok && hr.t0 == null) hr.t0 = now;
+    if (hr.t0 != null) hr.samples.push({ t: now, v: r, ok });
+    hrDraw(ok);
+    const el = hr.t0 == null ? 0 : now - hr.t0;
+    $("hr-prog").style.width = `${Math.min(100, (el / hr.DUR) * 100)}%`;
+    if (el >= hr.DUR) return hrFinish();
+    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback((n2) => frame(n2)); else requestAnimationFrame(frame);
+  };
+  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback((n2) => frame(n2)); else requestAnimationFrame(frame);
+}
+function hrDraw(ok) {
+  const c = $("hr-wave"), x = c.getContext("2d"), s = hr.samples.slice(-150);
+  x.clearRect(0, 0, c.width, c.height);
+  if (!ok) { $("hr-msg").textContent = "Cover the camera (and flash) completely with a fingertip. Press lightly and keep still."; return; }
+  $("hr-msg").textContent = "Got your pulse. Keep still…";
+  if (s.length < 10) return;
+  const ys = s.map((p) => -p.v), lo = Math.min(...ys), hi = Math.max(...ys), span = hi - lo || 1;
+  x.strokeStyle = "#ecebe6"; x.lineWidth = 2; x.beginPath();
+  ys.forEach((y, i) => { const px = (i / (ys.length - 1)) * c.width, py = c.height - 8 - ((y - lo) / span) * (c.height - 16); i ? x.lineTo(px, py) : x.moveTo(px, py); });
+  x.stroke();
+  if (hr.samples.length % 30 === 0 && hr.samples.length > 150) { const a = ppgAnalyze(hr.samples.slice(-450)); if (a.bpm) $("hr-bpm").textContent = a.bpm; }
+}
+function hrStop() { if (!hr) return; hr.done = true; hr.stream.getTracks().forEach((t) => t.stop()); $("hr-video").srcObject = null; hr = null; show("hr-pad", false); }
+async function hrFinish() {
+  const a = ppgAnalyze(hr.samples); hrStop();
+  if (a.quality === "none" || a.quality === "poor") return status("Couldn't get a clean pulse. Cover the camera and flash fully, rest your hand on a table, and try again.", true);
+  (checkins._hr ||= []).push({ at: Date.now(), bpm: a.bpm, rmssd: a.rmssd, q: a.quality });
+  if (checkins._hr.length > 1000) checkins._hr.splice(0, checkins._hr.length - 1000);
+  await saveCheckins(); renderNow();
+  status(`Heart: ${a.bpm} bpm${a.rmssd ? `, HRV ${a.rmssd} ms` : ""}. Saved, encrypted.`);
+}
+// HRV and heart rate against your own history (falls back to broad adult ranges).
+function heartState(h) {
+  if (!h) return null;
+  const past = (checkins._hr || []).filter((x) => x !== h && x.rmssd).slice(-30);
+  const z = (k) => { const xs = past.map((x) => x[k]); if (xs.length < 3) return null; const m = avg(xs), sd = Math.sqrt(avg(xs.map((x) => (x - m) ** 2))) || 1; return (h[k] - m) / Math.max(sd, k === "bpm" ? 4 : 6); };
+  const zr = h.rmssd ? z("rmssd") : null, zb = z("bpm");
+  const stressed = zr != null ? zr <= -0.8 || (zb ?? 0) >= 1.2 : (h.rmssd != null && h.rmssd < 20) || h.bpm >= 95;
+  const calm = zr != null ? zr >= -0.3 && (zb ?? 0) < 0.8 : (h.rmssd ?? 0) >= 30 && h.bpm < 85;
+  return { stressed, calm, own: zr != null, zr, zb };
+}
+// ----- brain waves (Muse) -----
+const MUSE = { svc: 0xfe8d, ctrl: "273e0001-4c4d-454d-96be-f03bac821358", eeg: ["273e0003-4c4d-454d-96be-f03bac821358", "273e0004-4c4d-454d-96be-f03bac821358", "273e0005-4c4d-454d-96be-f03bac821358", "273e0006-4c4d-454d-96be-f03bac821358"], hz: 256 };
+function museDecode(bytes) { // 2-byte index then 12 samples x 12 bits -> microvolts
+  const out = [];
+  for (let i = 2; i + 2 < 20; i += 3) { out.push((bytes[i] << 4) | (bytes[i + 1] >> 4)); out.push(((bytes[i + 1] & 0xf) << 8) | bytes[i + 2]); }
+  return out.map((x) => 0.48828125 * (x - 0x800));
+}
+function bandPowers(x) { // 256 samples at 256 Hz -> 1 Hz bins
+  const N = 256, m = avg(x), re = x.map((v, i) => (v - m) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1)))), im = new Array(N).fill(0);
+  for (let i = 1, j = 0; i < N; i++) { let bit = N >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; } }
+  for (let len = 2; len <= N; len <<= 1) { const ang = (-2 * Math.PI) / len; for (let i = 0; i < N; i += len) for (let k = 0; k < len / 2; k++) {
+    const wr = Math.cos(ang * k), wi = Math.sin(ang * k), a = i + k, b = a + len / 2, tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+    re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti; } }
+  const p = (lo, hi) => { let s = 0; for (let f = lo; f < hi; f++) s += re[f] ** 2 + im[f] ** 2; return s; };
+  return { theta: p(4, 8), alpha: p(8, 13), beta: p(13, 30) };
+}
+let eeg = null;
+const EEG_SECS = 120, EEG_CAL = 30;
+async function eegStart(dev) {
+  if (!navigator.bluetooth) return status("Headbands need Chrome on a computer or Android. iPhone browsers can't connect to Bluetooth headbands.", true);
+  let server;
+  try {
+    const device = dev || await navigator.bluetooth.requestDevice({ filters: [{ services: [MUSE.svc] }] });
+    server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(MUSE.svc), ctrl = await svc.getCharacteristic(MUSE.ctrl);
+    const cmd = (c) => { const e = new TextEncoder().encode("X" + c + "\n"); e[0] = e.length - 1; return ctrl.writeValue(e); };
+    eeg = { server, cmd, buf: [[], [], [], []], n: 0, cal: [], vals: [], device };
+    show("eeg-pad", true); $("eeg-msg").textContent = "Sit still, eyes open, relax your face. Learning your normal for 30 seconds…";
+    renderEegBars(null);
+    for (let ch = 0; ch < 4; ch++) {
+      const c = await svc.getCharacteristic(MUSE.eeg[ch]);
+      c.addEventListener("characteristicvaluechanged", (e) => eegData(ch, new Uint8Array(e.target.value.buffer)));
+      await c.startNotifications();
+    }
+    await cmd("h"); await cmd("p21"); await cmd("s"); await cmd("d");
+    status("Headband connected. Reading your brain waves.");
+  } catch (err) { eegStop(); if (err?.name !== "NotFoundError") status("Couldn't connect to the headband. Turn it on, wear it, and try again.", true); }
+}
+function eegData(ch, bytes) {
+  if (!eeg) return;
+  eeg.buf[ch].push(...museDecode(bytes));
+  if (ch !== 3) return;
+  eeg.n += 12; // samples per channel so far (time comes from sample count, not the clock)
+  if (eeg.n % 128 !== 0 || eeg.buf[1].length < 256) return;
+  const win = [1, 2].map((c) => eeg.buf[c].slice(-256)); // AF7 + AF8, forehead
+  for (const c of eeg.buf) if (c.length > 1024) c.splice(0, c.length - 512);
+  if (win.some((w) => Math.max(...w) - Math.min(...w) > 300)) { $("eeg-msg").textContent = "Blink or movement. Stay still…"; return; }
+  const bp = win.map(bandPowers), th = avg(bp.map((b) => b.theta)), al = avg(bp.map((b) => b.alpha)), be = avg(bp.map((b) => b.beta));
+  // drowsy = slow theta up while fast beta falls (alpha drops when you focus too, so it can't be in the denominator alone)
+  const v = { focus: be / (al + th), calm: al / (al + be + th), drowsy: th / (al + be) };
+  const secs = eeg.n / MUSE.hz;
+  $("eeg-prog").style.width = `${Math.min(100, (secs / EEG_SECS) * 100)}%`;
+  if (secs <= EEG_CAL) { eeg.cal.push(v); return; }
+  if (!eeg.base) { eeg.base = Object.fromEntries(["focus", "calm", "drowsy"].map((k) => [k, avg(eeg.cal.map((c) => c[k])) || 1e-9])); $("eeg-msg").textContent = "Live. 50 = your normal from the first 30 seconds."; }
+  const sc = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, pct(50 + 25 * Math.log2(Math.max(1e-6, x) / eeg.base[k]))]));
+  eeg.vals.push(sc); renderEegBars(sc);
+  if (secs >= EEG_SECS) eegFinish();
+}
+function renderEegBars(sc) {
+  $("eeg-bars").innerHTML = [["focus", "Focus"], ["calm", "Calm"], ["drowsy", "Drowsy"]].map(([k, n]) => `<div class="eeg-bar"><span>${n}</span><span class="track"><i style="width:${sc ? sc[k] : 50}%"></i></span><b>${sc ? sc[k] : "–"}</b></div>`).join("");
+}
+function eegStop() { if (!eeg) return; try { eeg.cmd("h"); eeg.server.disconnect(); } catch {} eeg = null; show("eeg-pad", false); }
+async function eegFinish() {
+  const vals = eeg.vals.slice(); eegStop();
+  if (vals.length < 10) return status("Not enough clean brain-wave data. Try again sitting still.", true);
+  // a headband session is compared with your earlier sessions too, not just its own first 30 s
+  const r = Object.fromEntries(["focus", "calm", "drowsy"].map((k) => [k, Math.round(avg(vals.map((v) => v[k])))]));
+  (checkins._eeg ||= []).push({ at: Date.now(), ...r, secs: EEG_SECS });
+  await saveCheckins(); renderNow();
+  status(`Brain waves: focus ${r.focus}, calm ${r.calm}, drowsy ${r.drowsy}. Saved, encrypted.`);
+}
+// ----- mood (a mood meter: energy x pleasantness, from emotion research at Yale) -----
+const MOODS = [["Stressed", "red", -1, 1], ["Excited", "yellow", 1, 1], ["Annoyed", "red", -1, 0.6], ["Motivated", "yellow", 1, 0.6], ["Down", "blue", -1, -1], ["Calm", "green", 1, -0.6], ["Drained", "blue", -0.6, -1], ["Content", "green", 1, -1]];
+async function moodTap(word) {
+  const m = MOODS.find((x) => x[0] === word); if (!m) return;
+  (checkins._mood ||= []).push({ at: Date.now(), word, v: m[2], e: m[3] });
+  if (checkins._mood.length > 2000) checkins._mood.splice(0, checkins._mood.length - 2000);
+  await saveCheckins(); renderNow();
+}
+// ----- what to do now -----
+const NOW_ACTS = {
+  deep: { do: "Do your hardest task now", t: "deep", sci: "You're sharp: hard work goes best at your peaks, and peaks are short." },
+  sigh: { do: "5 minutes of cyclic sighing", t: "sigh", sci: "Two breaths in, one long breath out. In a Stanford trial (Balban 2023) 5 minutes a day lowered stress and lifted mood more than meditation." },
+  walk: { do: "Take a 10-minute walk outside", t: "walk", sci: "A short walk in nature cuts rumination and restores attention (Bratman 2015)." },
+  nap: { do: "Take a 10-minute nap", t: "nap", sci: "A 10-minute nap gives the fastest boost in alertness with no grogginess (Brooks & Lack 2006)." },
+  dump: { do: "2-minute brain dump", t: "dump", sci: "Writing down every open loop quiets the mind: people who wrote a to-do list before bed fell asleep faster (Scullin 2018)." },
+  easy: { do: "Switch to easy tasks", t: "sprint", sci: "Low-focus moments are for email and admin. Save hard thinking for later." },
+  talk: { do: "Message someone you like", t: null, sci: "Even brief social contact lifts low mood; it's one of the most reliable mood boosters there is." },
+  body: { do: "Body first: water, food, no more caffeine", t: null, sci: "Your body is stressed but your head isn't: that's usually caffeine, poor sleep, hunger or getting ill, not your work." },
+  move: { do: "2 minutes of movement", t: "move", sci: "Short bursts of movement (stairs, squats) raise energy and alertness fast." },
+  wind: { do: "Wind down: no new tasks tonight", t: null, sci: "Late stress and screens delay sleep, which makes tomorrow's focus worse." },
+  sprint: { do: "Do a 10-minute sprint", t: "sprint", sci: "When nothing stands out, a short timed burst gets you moving." },
+};
+function nowState() {
+  const tp = trendPts.at(-1), typing = tp && Date.now() - tp.at * 1000 < FRESH ? tp : null;
+  const heart = lastOf("_hr"), mood = lastOf("_mood", 2 * 3600 * 1000), brain = lastOf("_eeg"), hs = heartState(heart);
+  const hour = new Date().getHours();
+  const mind = { stressed: (typing && typing.stress >= 58) || (mood && mood.v < 0 && mood.e > 0) || (brain && brain.calm <= 38), tired: (typing && typing.fatigue >= 58) || (mood && mood.e <= -1 && mood.v < 0) || (brain && brain.drowsy >= 62), sharp: (typing && typing.focus >= 58 && typing.fatigue < 58) || (mood && mood.v > 0 && mood.e > 0) || (brain && brain.focus >= 60), low: mood && mood.v < 0 && mood.e < 0 };
+  return { typing, heart, mood, brain, hs, hour, mind, any: Boolean(typing || heart || mood || brain) };
+}
+function nowLearned(key) { // how your brain score moved after you did this, from the next typing reading
+  const ds = (checkins._now || []).filter((r) => r.key === key && r.before != null).map((r) => { const a = trendPts.find((p) => p.at * 1000 > r.at + 5 * 60000 && p.at * 1000 < r.at + 3 * 3600 * 1000); return a ? brainOf(a) - r.before : null; }).filter((x) => x != null);
+  return ds.length ? { d: Math.round(avg(ds)), n: ds.length } : null;
+}
+function nowPick(st) {
+  const { mind, hs, hour } = st, body = hs?.stressed, sc = {};
+  const add = (k, v) => { sc[k] = Math.max(sc[k] || 0, v); };
+  if (mind.sharp && !mind.tired && !mind.stressed) add("deep", 3 + (hour < 13 ? 0.5 : 0));
+  if (mind.stressed && body) add("sigh", 4);
+  if (body && !mind.stressed) add("body", 3.6);
+  if (mind.stressed && !body) add("dump", hour >= 20 ? 4 : 3.2), add("walk", hour < 20 ? 3.1 : 0), add("sigh", 2.6);
+  if (mind.low) add("talk", 3.5), add("walk", 3.2);
+  if (mind.tired) add("nap", hour >= 12 && hour < 17 ? 3.5 : 0.8), add("move", 2.4), add("easy", 2.2), add("walk", hour < 18 ? 2.3 : 0);
+  if (hour >= 22 && (mind.tired || mind.stressed)) add("wind", 3.8);
+  if (!Object.keys(sc).length) add(mind.sharp ? "deep" : "sprint", 1.5), add("walk", 1.2);
+  for (const k of Object.keys(sc)) { const L = nowLearned(k); if (L && L.n >= 2) sc[k] += Math.max(-2, Math.min(2, L.d / 5)); } // learn what works for you
+  return Object.entries(sc).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+}
+function renderNow() {
+  if (!$("now-panel")) return;
+  const st = nowState();
+  $("mood-grid").innerHTML = MOODS.map(([w, c]) => `<button type="button" class="${c}${st.mood?.word === w ? " on" : ""}" data-mood="${w}"><i></i>${w}</button>`).join("");
+  $("in-mood").classList.toggle("fresh", Boolean(st.mood));
+  $("in-heart").classList.toggle("fresh", Boolean(st.heart));
+  $("in-brain").classList.toggle("fresh", Boolean(st.brain));
+  const ago = (x) => { const m = Math.round((Date.now() - x.at) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+  const h = (checkins._hr || []).at(-1), b = (checkins._eeg || []).at(-1);
+  $("hr-last").innerHTML = h ? `<b>${h.bpm}</b> bpm${h.rmssd ? ` · HRV <b>${h.rmssd}</b> ms` : ""} · ${ago(h)}` : "Fingertip on your phone's back camera.";
+  $("hr-start").textContent = h ? "Measure again" : "Measure heart";
+  $("eeg-last").innerHTML = b ? `Focus <b>${b.focus}</b> · calm <b>${b.calm}</b> · ${ago(b)}` : navigator.bluetooth ? "Connect a Muse headband to read your brain waves live." : "Needs a Muse headband and Chrome on a computer or Android.";
+  $("eeg-start").hidden = !navigator.bluetooth;
+  // head or body?
+  const head = st.typing || st.mood || st.brain;
+  if (st.heart && head) {
+    const hs = st.hs, ms = st.mind.stressed;
+    const [title, line] = hs.stressed && ms ? ["Both: head and body", "Your body and your mind are both stressed. Calm the body first: breathing reaches both."]
+      : hs.stressed ? ["It's your body, not your head", "Your mind is fine, but your heart says stressed. Usually caffeine, poor sleep, hunger or a bug coming on. Don't blame your work."]
+      : ms ? ["It's your head, not your body", "Your body is calm, but your mind is overloaded. Rest won't fix it: get the thoughts out or move."]
+      : ["Head and body both calm", "A good moment to use. Nothing is fighting you right now."];
+    $("now-split").innerHTML = `<span class="k">Head or body?</span><strong>${title}</strong>
+      <div class="sides"><div class="side ${ms ? "hot" : "ok"}"><span>Head</span><b>${ms ? "Stressed" : st.mind.tired ? "Tired" : "OK"}</b><span>${[st.typing && `typing stress ${st.typing.stress}`, st.mood && `you said ${st.mood.word.toLowerCase()}`, st.brain && `brain calm ${st.brain.calm}`].filter(Boolean).join(" · ")}</span></div>
+      <div class="side ${hs.stressed ? "hot" : "ok"}"><span>Body</span><b>${hs.stressed ? "Stressed" : hs.calm ? "Calm" : "OK"}</b><span>${st.heart.bpm} bpm${st.heart.rmssd ? ` · HRV ${st.heart.rmssd} ms` : ""}${hs.own ? " vs your usual" : ""}</span></div></div><p>${line}</p>`;
+    show("now-split", true);
+  } else show("now-split", false);
+  // recommendation
+  if (!st.any) { $("now-rec").innerHTML = `<span class="k">What to do now</span><p class="because">Tap how you feel, measure your heart, or take a reading. I'll tell you the one thing to do next, and learn what actually works for you.</p>`; return; }
+  const order = nowPick(st), k = order[0], A = NOW_ACTS[k], L = nowLearned(k);
+  const why = [];
+  if (st.typing) why.push(`typing: focus ${st.typing.focus}, tired ${st.typing.fatigue}, stress ${st.typing.stress}`);
+  if (st.mood) why.push(`you feel ${st.mood.word.toLowerCase()}`);
+  if (st.heart) why.push(`heart ${st.hs.stressed ? "stressed" : "calm"} (HRV ${st.heart.rmssd ?? "–"})`);
+  if (st.brain) why.push(`brain focus ${st.brain.focus}`);
+  $("now-rec").innerHTML = `<span class="k">What to do now</span><div class="do">${A.do}</div>
+    <div class="chips">${why.map((w) => `<span>${esc(w)}</span>`).join("")}</div>
+    <p class="sci">${A.sci}</p>
+    ${L ? `<p class="learned${L.d < 2 ? " no" : ""}">${L.d >= 2 ? `Works for you: brain score ${sign(L.d)} after, on average (${L.n}×).` : `Hasn't helped you much so far (${sign(L.d)}, ${L.n}×). Trying others too.`}</p>` : ""}
+    <div class="row"><button type="button" class="primary small" data-now="${k}">${A.t ? "Start" : "I'll do it"}</button></div>
+    ${order.length > 1 ? `<div class="alts">Or: ${order.slice(1, 3).map((o) => `<button type="button" class="ghost small" data-now="${o}">${NOW_ACTS[o].do}</button>`).join("")}</div>` : ""}`;
+}
+async function nowDo(key) {
+  const st = nowState(), A = NOW_ACTS[key];
+  (checkins._now ||= []).push({ key, at: Date.now(), before: st.typing ? brainOf(st.typing) : null });
+  if (checkins._now.length > 1000) checkins._now.splice(0, checkins._now.length - 1000);
+  await saveCheckins();
+  if (A.t && COACH[A.t]) startCoach(A.t);
+  status(`${A.do}. Take a reading afterwards so it can learn if this works for you.`);
+  renderNow();
+}
+$("mood-grid")?.addEventListener("click", (e) => { const b = e.target.closest("[data-mood]"); if (b) moodTap(b.dataset.mood).catch((err) => status(errText(err), true)); });
+$("hr-start")?.addEventListener("click", () => hrStart().catch((err) => { hrStop(); status(errText(err), true); }));
+$("hr-stop")?.addEventListener("click", hrStop);
+$("eeg-start")?.addEventListener("click", () => eegStart());
+$("eeg-stop")?.addEventListener("click", () => { if (eeg && eeg.vals.length >= 10) eegFinish(); else eegStop(); });
+$("now-rec")?.addEventListener("click", (e) => { const b = e.target.closest("[data-now]"); if (b) nowDo(b.dataset.now).catch((err) => status(errText(err), true)); });
+setInterval(() => { if (S.dataKey) renderNow(); }, 60000);
+
 // ---------- think-first writing ----------
 // Watches how a piece is written (typed vs pasted, rewrites, leaving the page)
 // and never stores what is written. The draft itself stays in this browser,
@@ -1466,6 +1753,7 @@ setInterval(pullSensor, 15000);
 // ---------- lock / unlock ----------
 function renderLocked() {
   stopCoach(false); if ($("checkin")) show("checkin", false);
+  hrStop(); eegStop(); if ($("now-rec")) { $("now-rec").innerHTML = ""; show("now-split", false); $("hr-last").textContent = ""; $("eeg-last").textContent = ""; }
   labPick = null; clearInterval(labTimer); if ($("lab-next")) { show("lab-next", false); show("lab-when", false); $("lab-results").innerHTML = ""; $("lab-recent").innerHTML = ""; }
   if ($("w-pad")) { wOn = false; wResult = null; $("w-text").value = ""; Object.assign(W, { typed: 0, pasted: 0, pastes: 0, biggestPaste: 0, revisions: 0, leaves: 0, leavesEarly: 0, startAt: null, lastAt: null, active: 0, pasteAfterLeave: 0, leftAt: null }); show("w-pad", false); show("w-done", false); show("w-intro", true); }
   const wasLive = live; live = null;
