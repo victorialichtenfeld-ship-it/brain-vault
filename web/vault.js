@@ -528,6 +528,8 @@ async function loadTrend() {
   renderAuthor();
   renderLab();
   renderNow();
+  renderWeather();
+  if ($("wr-open")) $("wr-open").hidden = trendPts.length < 3;
   renderAccuracy(rows);
   renderHabit();
 }
@@ -1408,10 +1410,10 @@ const NOW_ACTS = {
 };
 function nowState() {
   const tp = trendPts.at(-1), typing = tp && Date.now() - tp.at * 1000 < FRESH ? tp : null;
-  const heart = lastOf("_hr"), mood = lastOf("_mood", 2 * 3600 * 1000), brain = lastOf("_eeg"), hs = heartState(heart);
+  const heart = lastOf("_hr"), mood = lastOf("_mood", 2 * 3600 * 1000), brain = lastOf("_eeg"), hs = heartState(heart), alert = lastOf("_pvt");
   const hour = new Date().getHours();
-  const mind = { stressed: (typing && typing.stress >= 58) || (mood && mood.v < 0 && mood.e > 0) || (brain && brain.calm <= 38), tired: (typing && typing.fatigue >= 58) || (mood && mood.e <= -1 && mood.v < 0) || (brain && brain.drowsy >= 62), sharp: (typing && typing.focus >= 58 && typing.fatigue < 58) || (mood && mood.v > 0 && mood.e > 0) || (brain && brain.focus >= 60), low: mood && mood.v < 0 && mood.e < 0 };
-  return { typing, heart, mood, brain, hs, hour, mind, any: Boolean(typing || heart || mood || brain) };
+  const mind = { stressed: (typing && typing.stress >= 58) || (mood && mood.v < 0 && mood.e > 0) || (brain && brain.calm <= 38), tired: (alert && alert.alert <= 40) || (typing && typing.fatigue >= 58) || (mood && mood.e <= -1 && mood.v < 0) || (brain && brain.drowsy >= 62), sharp: (alert && alert.alert >= 62) || (typing && typing.focus >= 58 && typing.fatigue < 58) || (mood && mood.v > 0 && mood.e > 0) || (brain && brain.focus >= 60), low: mood && mood.v < 0 && mood.e < 0 };
+  return { typing, heart, mood, brain, hs, hour, mind, alert, any: Boolean(typing || heart || mood || brain || alert) };
 }
 function nowLearned(key) { // how your brain score moved after you did this, from the next typing reading
   const ds = (checkins._now || []).filter((r) => r.key === key && r.before != null).map((r) => { const a = trendPts.find((p) => p.at * 1000 > r.at + 5 * 60000 && p.at * 1000 < r.at + 3 * 3600 * 1000); return a ? brainOf(a) - r.before : null; }).filter((x) => x != null);
@@ -1444,8 +1446,12 @@ function renderNow() {
   $("hr-start").textContent = h ? "Measure again" : "Measure heart";
   $("eeg-last").innerHTML = b ? `Focus <b>${b.focus}</b> · calm <b>${b.calm}</b> · ${ago(b)}` : navigator.bluetooth ? "Connect a Muse headband to read your brain waves live." : "Needs a Muse headband and Chrome on a computer or Android.";
   $("eeg-start").hidden = !navigator.bluetooth;
+  const pv = (checkins._pvt || []).at(-1);
+  $("in-alert").classList.toggle("fresh", Boolean(st.alert));
+  $("pvt-last").innerHTML = pv ? `Alertness <b>${pv.alert}</b> · ${pv.med} ms · ${ago(pv)}${pv.own ? "" : " · rough until 3 tests"}` : "The reaction test NASA uses on astronauts to catch tiredness.";
+  $("pvt-start").textContent = pv ? "Test again" : "Astronaut test";
   // head or body?
-  const head = st.typing || st.mood || st.brain;
+  const head = st.typing || st.mood || st.brain || st.alert;
   if (st.heart && head) {
     const hs = st.hs, ms = st.mind.stressed;
     const [title, line] = hs.stressed && ms ? ["Both: head and body", "Your body and your mind are both stressed. Calm the body first: breathing reaches both."]
@@ -1465,6 +1471,7 @@ function renderNow() {
   if (st.mood) why.push(`you feel ${st.mood.word.toLowerCase()}`);
   if (st.heart) why.push(`heart ${st.hs.stressed ? "stressed" : "calm"} (HRV ${st.heart.rmssd ?? "–"})`);
   if (st.brain) why.push(`brain focus ${st.brain.focus}`);
+  if (st.alert) why.push(`alertness ${st.alert.alert}`);
   $("now-rec").innerHTML = `<span class="k">What to do now</span><div class="do">${A.do}</div>
     <div class="chips">${why.map((w) => `<span>${esc(w)}</span>`).join("")}</div>
     <p class="sci">${A.sci}</p>
@@ -1488,6 +1495,251 @@ $("eeg-start")?.addEventListener("click", () => eegStart());
 $("eeg-stop")?.addEventListener("click", () => { if (eeg && eeg.vals.length >= 10) eegFinish(); else eegStop(); });
 $("now-rec")?.addEventListener("click", (e) => { const b = e.target.closest("[data-now]"); if (b) nowDo(b.dataset.now).catch((err) => status(errText(err), true)); });
 setInterval(() => { if (S.dataKey) renderNow(); }, 60000);
+
+// ---------- astronaut alertness test (brief psychomotor vigilance test) ----------
+// NASA and sleep labs use the PVT to measure tiredness: a number appears at
+// random moments and you react as fast as you can. Speed (mean 1/RT) and slow
+// responses are the measures most sensitive to sleep loss (Basner & Dinges
+// 2011; brief 3-minute version validated in Basner, Mollicone & Dinges 2011).
+const PVT_SECS = 90, PVT_SLOW = 500;
+let pvt = null;
+function pvtStart() {
+  stopPvt();
+  pvt = { t0: performance.now(), rts: [], early: 0, shownAt: null, timer: null, raf: null };
+  show("pvt-pad", true); $("pvt-pad").focus(); $("pvt-pad").scrollIntoView({ block: "center" });
+  $("pvt-stim").className = "pvt-stim"; $("pvt-stim").textContent = "Wait…";
+  pvtNext();
+  const tick = () => { if (!pvt) return; const el = (performance.now() - pvt.t0) / 1000; $("pvt-prog").style.width = `${Math.min(100, (el / PVT_SECS) * 100)}%`; pvt.prog = requestAnimationFrame(tick); };
+  tick();
+}
+function pvtNext() {
+  if (!pvt) return;
+  if ((performance.now() - pvt.t0) / 1000 >= PVT_SECS) return pvtFinish();
+  const wait = 2000 + Math.random() * 3000;
+  pvt.timer = setTimeout(() => {
+    if (!pvt) return;
+    requestAnimationFrame((ts) => {
+      if (!pvt) return;
+      pvt.shownAt = ts; $("pvt-stim").className = "pvt-stim go";
+      const run = (t) => { if (!pvt || pvt.shownAt == null) return; $("pvt-stim").textContent = Math.round(t - pvt.shownAt); pvt.raf = requestAnimationFrame(run); };
+      $("pvt-stim").textContent = "0"; pvt.raf = requestAnimationFrame(run);
+      pvt.miss = setTimeout(() => { if (pvt && pvt.shownAt != null) pvtHit(pvt.shownAt + 5000); }, 5000);
+    });
+  }, wait);
+}
+function pvtHit(now) {
+  if (!pvt) return;
+  if (pvt.shownAt == null) { // too early
+    pvt.early++; clearTimeout(pvt.timer);
+    $("pvt-stim").className = "pvt-stim early"; $("pvt-stim").textContent = "Too early!";
+    return pvtNext();
+  }
+  const rt = now - pvt.shownAt; pvt.shownAt = null; cancelAnimationFrame(pvt.raf); clearTimeout(pvt.miss);
+  if (rt < 100) { pvt.early++; } else pvt.rts.push(rt); // under 100 ms is anticipation, not reaction
+  $("pvt-stim").className = "pvt-stim"; $("pvt-stim").textContent = `${Math.round(rt)} ms`;
+  pvtNext();
+}
+function pvtScore(rts, early) {
+  const sorted = [...rts].sort((a, b) => a - b), med = sorted[sorted.length >> 1];
+  const speed = avg(rts.map((r) => 1000 / r)), slow = rts.filter((r) => r > PVT_SLOW).length;
+  const past = (checkins._pvt || []).slice(-20);
+  let alert, own = false;
+  if (past.length >= 3) { const m = avg(past.map((p) => p.speed)), sd = Math.max(0.15, Math.sqrt(avg(past.map((p) => (p.speed - m) ** 2)))); alert = pct(50 + 15 * (speed - m) / sd - 3 * Math.max(0, slow - avg(past.map((p) => p.slow)))); own = true; }
+  else alert = pct(50 + (speed - 3.2) * 40 - 4 * slow - 2 * early); // rough adult range in a browser until it knows you
+  return { med: Math.round(med), speed: Math.round(speed * 100) / 100, slow, early, n: rts.length, alert, own };
+}
+async function pvtFinish() {
+  const p = pvt; stopPvt();
+  if (!p || p.rts.length < 8) return status("Not enough taps to score. Try again and react to every number.", true);
+  const r = pvtScore(p.rts, p.early);
+  (checkins._pvt ||= []).push({ at: Date.now(), ...r });
+  if (checkins._pvt.length > 1000) checkins._pvt.splice(0, checkins._pvt.length - 1000);
+  await saveCheckins(); renderNow();
+  status(`Alertness ${r.alert}${r.own ? " (vs your usual)" : ""}: typical reaction ${r.med} ms, ${r.slow} slow, ${r.early} too early.`);
+}
+function stopPvt() { if (!pvt) return; clearTimeout(pvt.timer); clearTimeout(pvt.miss); cancelAnimationFrame(pvt.raf); cancelAnimationFrame(pvt.prog); pvt = null; show("pvt-pad", false); }
+$("pvt-start")?.addEventListener("click", pvtStart);
+$("pvt-stop")?.addEventListener("click", (e) => { e.stopPropagation(); stopPvt(); });
+$("pvt-pad")?.addEventListener("pointerdown", (e) => { if (e.target.closest("#pvt-stop")) return; e.preventDefault(); pvtHit(e.timeStamp || performance.now()); });
+$("pvt-pad")?.addEventListener("keydown", (e) => { if (e.repeat || e.key === "Tab" || e.key === "Escape") { if (e.key === "Escape") stopPvt(); return; } e.preventDefault(); pvtHit(e.timeStamp || performance.now()); });
+
+// ---------- brain weather: an hour-by-hour forecast of your brain ----------
+// From your own readings: a time-of-day curve (smoothed across nearby hours,
+// recent weeks count more), a weekday effect, and what-ifs that use your own
+// Brain Experiments results when you have them. Its accuracy is checked on
+// your past days, each forecast made without that day's data.
+const WX_HOURS = Array.from({ length: 15 }, (_, i) => i + 8); // 8:00 to 22:00
+const WX_MIN = 8;
+let wxDay = 1, wxIf = { coffee: false, drink: false, short: false };
+function wxModel(pts, nowS = Date.now() / 1000) {
+  const rows = pts.map((p) => ({ h: hourOf(p.at), d: new Date(p.at * 1000).getDay(), x: brainOf(p) - 50, w: Math.pow(0.5, Math.max(0, nowS - p.at) / (14 * 86400)) }));
+  const hourEff = (h) => { let s = 0, ws = 0; for (const r of rows) { const w = r.w * Math.exp(-((hourGap(r.h, h) / 1.5) ** 2)); s += w * r.x; ws += w; } return { e: s / (ws + 1), ws }; };
+  const all = avg(rows.map((r) => r.x));
+  const dayEff = (d) => { const xs = rows.filter((r) => r.d === d).map((r) => r.x - all); return xs.length ? (xs.reduce((a, b) => a + b, 0) / (xs.length + 3)) : 0; };
+  return { hourEff, dayEff };
+}
+const WX_DEFAULT = { coffee: [[0, 1, 4], [1, 3, 6], [3, 6, -4]], drink: [-8, -5], short: [-10, -7, -5] };
+function wxIfEffect(h, day) {
+  let d = 0; const notes = [];
+  const personal = (key) => (checkins._tags || []).some((t) => labKeyOf(t) === key) && trendPts.length ? labEffect(key, trendPts) : null;
+  if (wxIf.coffee) {
+    const eff = personal("coffee"), dh = h - 9;
+    const w = eff?.wins.find((x) => x.a >= 0 && dh >= x.a && dh < x.b && x.n >= 2);
+    if (w) d += w.brain; else { const z = WX_DEFAULT.coffee.find(([a, b]) => dh >= a && dh < b); if (z) d += z[2]; }
+    notes.push(eff?.wins.some((x) => x.n >= 2) ? "coffee: your own curve" : "coffee: typical effect until you log it");
+  }
+  if (wxIf.drink && day === 1) {
+    const eff = personal("alcohol"), nd = eff?.wins.find((x) => x.label === "Next day" && x.n >= 2);
+    d += nd ? nd.brain : h < 14 ? WX_DEFAULT.drink[0] : WX_DEFAULT.drink[1];
+    notes.push(nd ? "drink: your own next-day effect" : "drink: typical next-day effect until you log it");
+  }
+  if (wxIf.short) {
+    const eff = personal("badsleep"), part = h < 11 ? 0 : h < 16 ? 1 : 2, w = eff?.wins[part];
+    d += w && w.n >= 2 ? w.brain : WX_DEFAULT.short[part];
+    notes.push(w && w.n >= 2 ? "short night: your own effect" : "short night: typical effect until you log it");
+  }
+  return { d, notes };
+}
+function wxForecast(pts, day) {
+  const m = wxModel(pts), target = new Date(); target.setDate(target.getDate() + day);
+  const de = m.dayEff(target.getDay());
+  // a drink logged this evening is applied to tomorrow automatically
+  const autoDrink = day === 1 && (checkins._tags || []).some((t) => t.kind === "alcohol" && Date.now() - t.at < 12 * 3600 * 1000);
+  const keep = wxIf.drink; if (autoDrink) wxIf.drink = true;
+  const out = WX_HOURS.map((h) => { const he = m.hourEff(h), fx = wxIfEffect(h, day); return { h, v: Math.round(50 + he.e + de + fx.d), sure: he.ws >= 0.8, notes: fx.notes }; });
+  wxIf.drink = keep;
+  return { hours: out, target, autoDrink };
+}
+function wxAccuracy(pts) { // leave-one-day-out
+  const days = {}; for (const p of pts) (days[new Date(p.at * 1000).toDateString()] ||= []).push(p);
+  const errs = [], naive = [];
+  for (const [k, ps] of Object.entries(days)) {
+    const rest = pts.filter((p) => new Date(p.at * 1000).toDateString() !== k);
+    if (rest.length < WX_MIN) continue;
+    const m = wxModel(rest, ps[0].at);
+    for (const p of ps) { const pred = 50 + m.hourEff(hourOf(p.at)).e + m.dayEff(new Date(p.at * 1000).getDay()); errs.push(Math.abs(pred - brainOf(p))); naive.push(Math.abs(50 - brainOf(p))); }
+  }
+  return errs.length >= 5 ? { mae: Math.round(avg(errs)), naive: Math.round(avg(naive)), n: errs.length } : null;
+}
+const wxIcon = (v) => (v >= 58 ? ["☀️", "sharp"] : v >= 52 ? ["🌤", "good"] : v >= 46 ? ["⛅", "normal"] : v >= 40 ? ["🌥", "dull"] : ["🌧", "slump"]);
+const hh = (h) => `${h % 12 || 12} ${h < 12 ? "am" : "pm"}`;
+let wxPeak = null;
+function renderWeather() {
+  if (!$("wx-panel")) return;
+  document.querySelectorAll("#wx-tabs [data-wx-day]").forEach((b) => b.classList.toggle("on", Number(b.dataset.wxDay) === wxDay));
+  $("wx-ifs").innerHTML = [["coffee", "☕ Coffee at 9 am"], ["drink", "🍷 A drink tonight"], ["short", "😴 A short night"]].filter(([k]) => wxDay === 1 || k === "coffee")
+    .map(([k, n]) => `<button type="button" class="ghost small${wxIf[k] ? " on" : ""}" data-wx-if="${k}">${n}</button>`).join("");
+  const pts = trendPts, hours = new Set(pts.map((p) => Math.floor(hourOf(p.at) / 3)));
+  if (pts.length < WX_MIN || hours.size < 3) {
+    const need = Math.max(0, WX_MIN - pts.length);
+    $("wx-head").innerHTML = `<strong>Forecast unlocks soon</strong><p>${need ? `${need} more reading${need === 1 ? "" : "s"}, ` : ""}at different times of day (morning, afternoon, evening). Then you get your brain's weather for every hour, like a weather app.</p>`;
+    $("wx-strip").innerHTML = WX_HOURS.filter((h) => h % 2 === 0).map((h) => `<div class="wx-h unsure"><span class="t">${hh(h)}</span><span class="i">?</span><b>–</b></div>`).join("");
+    $("wx-plan").innerHTML = ""; $("wx-acc").textContent = ""; $("wx-if-note").textContent = ""; wxPeak = null;
+    return;
+  }
+  const f = wxForecast(pts, wxDay), hrs = f.hours;
+  // best 2-hour block and the low point
+  let best = 0; for (let i = 1; i < hrs.length - 1; i++) if (hrs[i].v + hrs[i + 1].v > hrs[best].v + hrs[best + 1].v) best = i;
+  const dip = hrs.reduce((m, x, i) => (x.v < hrs[m].v ? i : m), 0);
+  wxPeak = { start: hrs[best].h, end: hrs[best].h + 2, target: f.target };
+  const nowH = new Date().getHours(), dayName = wxDay ? WEEKDAYS[f.target.getDay()] : "Today";
+  const avgV = Math.round(avg(hrs.map((x) => x.v))), [ic, word] = wxIcon(avgV);
+  $("wx-head").innerHTML = `<strong>${ic} ${dayName}: ${word}, ${avgV} on average</strong><p>Sharpest <b>${hh(hrs[best].h)}–${hh(hrs[best].h + 2)}</b>. Slump around <b>${hh(hrs[dip].h)}</b>.${f.autoDrink && !wxIf.drink ? " Includes the drink you logged tonight." : ""}</p>`;
+  $("wx-strip").innerHTML = hrs.map((x, i) => { const [i2] = wxIcon(x.v); return `<div class="wx-h${i === best || i === best + 1 ? " peak" : ""}${i === dip ? " dip" : ""}${!wxDay && x.h === nowH ? " now" : ""}${x.sure ? "" : " unsure"}" title="${x.sure ? "" : "Few readings at this hour: rough guess"}"><span class="t">${hh(x.h)}</span><span class="i">${i2}</span><span class="bar"><i style="height:${Math.max(4, Math.min(100, x.v))}%"></i></span><b>${x.v}</b></div>`; }).join("");
+  const notes = [...new Set(hrs.flatMap((x) => x.notes))];
+  if (Object.values(wxIf).some(Boolean)) {
+    const saved = { ...wxIf }; wxIf = { coffee: false, drink: false, short: false };
+    const plain = wxForecast(pts, wxDay).hours; wxIf = saved;
+    const diff = Math.round(avg(hrs.map((x, i) => x.v - plain[i].v)));
+    $("wx-if-note").textContent = `That changes your ${wxDay ? "day" : "rest of today"} by ${diff > 0 ? "+" : ""}${diff} on average. Based on ${notes.join("; ")}.`;
+  } else $("wx-if-note").textContent = "Tap one to see how it changes your forecast.";
+  $("wx-plan").innerHTML = `<span class="k">Plan ${wxDay ? "tomorrow" : "today"}</span>
+    <p><b>${hh(hrs[best].h)}–${hh(hrs[best].h + 2)}:</b> your hardest work. Block it now.</p>
+    <p><b>Around ${hh(hrs[dip].h)}:</b> meetings, email, a walk. Don't plan deep work here.</p>
+    <div class="row"><button type="button" class="primary small" id="wx-cal">Add focus block to calendar</button></div>`;
+  const acc = wxAccuracy(pts);
+  $("wx-acc").textContent = acc ? `Checked on your past days: the forecast was off by ${acc.mae} points on average (guessing "normal" every time: ${acc.naive}). It gets sharper with every reading.` : "Accuracy check appears after a few more days of readings.";
+}
+$("wx-tabs")?.addEventListener("click", (e) => { const b = e.target.closest("[data-wx-day]"); if (b) { wxDay = Number(b.dataset.wxDay); renderWeather(); } });
+$("wx-ifs")?.addEventListener("click", (e) => { const b = e.target.closest("[data-wx-if]"); if (b) { wxIf[b.dataset.wxIf] = !wxIf[b.dataset.wxIf]; renderWeather(); } });
+$("wx-plan")?.addEventListener("click", (e) => {
+  if (e.target.id !== "wx-cal" || !wxPeak) return;
+  const d = new Date(wxPeak.target); d.setHours(wxPeak.start, 0, 0, 0); const end = new Date(d); end.setHours(wxPeak.end);
+  const p2 = (n) => String(n).padStart(2, "0"), local = (x) => `${x.getFullYear()}${p2(x.getMonth() + 1)}${p2(x.getDate())}T${p2(x.getHours())}${p2(x.getMinutes())}00`, stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Brain Data Vault//EN", "BEGIN:VEVENT", `UID:brainvault-focus-${Date.now()}@brain-vault`, `DTSTAMP:${stamp}`, `DTSTART:${local(d)}`, `DTEND:${local(end)}`,
+    "SUMMARY:Focus block (your brain's peak)", `DESCRIPTION:Brain Weather says this is your sharpest time. Hardest task only. ${SITE}`, "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Focus block starts", "TRIGGER:-PT5M", "END:VALARM", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([ics], { type: "text/calendar" })); a.download = "focus-block.ics"; document.body.appendChild(a); a.click(); a.remove();
+  status(`Focus block ${hh(wxPeak.start)}–${hh(wxPeak.end)} ready. Open the file to add it to your calendar.`);
+});
+
+// ---------- brain wrapped: your week as a story ----------
+function wrappedData() {
+  const nowS = Date.now() / 1000, week = trendPts.filter((p) => p.at > nowS - 7 * 86400), pts = week.length >= 3 ? week : trendPts;
+  if (!pts.length) return null;
+  const m = wxModel(trendPts), peakH = WX_HOURS.reduce((b, h) => (m.hourEff(h).e > m.hourEff(b).e ? h : b), WX_HOURS[0]);
+  const vals = pts.map(brainOf), sd = Math.sqrt(avg(vals.map((v) => (v - avg(vals)) ** 2)));
+  const type = peakH < 11 ? ["🚀", "Morning Rocket", "You launch early. Your brain is at its best before most people finish their coffee."]
+    : peakH < 15 ? ["⚙️", "Midday Machine", "You warm up, then run hot through the middle of the day."]
+    : peakH < 19 ? ["🏄", "Afternoon Surfer", "You catch your wave late. While others slump after lunch, you rise."]
+    : ["🦉", "Night Owl", "Your brain comes alive when the world goes quiet."];
+  const style = sd < 6 ? "Steady as a rock: your brain barely swings." : sd > 12 ? "A wild ride: big highs, big lows. Your best moments are really good." : "A healthy rhythm of ups and downs.";
+  const day = bestOf(trendPts, (p) => WEEKDAYS[new Date(p.at * 1000).getDay()], brainOf);
+  const keys = [...new Set((checkins._tags || []).map(labKeyOf))];
+  let lab = null;
+  for (const k of keys) { const e = labEffect(k, trendPts), v = labVerdict(e), [cls] = labConfidence(v.peak); if (v.peak && cls !== "early" && Math.abs(v.peak.brain) >= LAB_MIN && (!lab || Math.abs(v.peak.brain) > Math.abs(lab.d))) lab = { k, d: v.peak.brain, L: labLabel(k), when: v.peak.label }; }
+  let act = null; for (const k of Object.keys(NOW_ACTS)) { const L = nowLearned(k); if (L && L.n >= 2 && (!act || L.d > act.d)) act = { k, ...L }; }
+  const ws = (checkins._w || []).slice(-10), own = ws.length ? Math.round(avg(ws.map((x) => x.share))) : null;
+  const sw = (checkins._sw || []).filter((x) => x.ok && x.at > Date.now() - 7 * 86400000), cost = sw.length ? Math.round(avg(sw.map((x) => x.cost)) / 1000) : null;
+  return { n: pts.length, avg: Math.round(avg(vals)), best: Math.round(Math.max(...vals)), peakH, type, style, day, lab, act, own, cost, sw: sw.length };
+}
+let wr = null;
+function wrappedSlides(D) {
+  const S2 = [];
+  S2.push(`<span class="k">Brain Wrapped · this week</span><div class="big">${D.n}</div><p>readings of your brain. Here's what they say about you.</p>`);
+  S2.push(`<span class="k">Your peak hour</span><div class="big">${hh(D.peakH)}</div><p>That's when your brain is sharpest.${D.day ? ` Best day: <b>${D.day[0]}</b>.` : ""}</p>`);
+  S2.push(`<span class="k">Your brain type</span><div class="emoji">${D.type[0]}</div><div class="mid">${D.type[1]}</div><p>${D.type[2]} ${D.style}</p>`);
+  if (D.lab) S2.push(`<span class="k">Your biggest discovery</span><div class="emoji">${D.lab.L.ic}</div><div class="mid">${esc(D.lab.L.name)} ${D.lab.d > 0 ? "lifts" : "drops"} you ${D.lab.d > 0 ? "+" : ""}${D.lab.d}</div><p>${D.lab.when === "Next day" ? "The next day." : `${D.lab.when} after.`} Measured on you, not on average people.</p>`);
+  if (D.act) S2.push(`<span class="k">What works for you</span><div class="mid">${esc(NOW_ACTS[D.act.k].do)}</div><p>Your brain score goes <b>+${D.act.d}</b> after it, on average (${D.act.n} times).</p>`);
+  if (D.own != null || D.cost != null) S2.push(`<span class="k">You vs the internet</span>${D.own != null ? `<div class="mid">${D.own}% written by you</div><p>Not by AI. That's your thinking, and you'll remember it.</p>` : ""}${D.cost != null ? `<p>Each distraction cost you <b>${D.cost} s</b> to get your focus back (${D.sw} switches).</p>` : ""}`);
+  S2.push(`<span class="k">Your week in one line</span><div class="mid">${D.type[0]} ${D.type[1]}, peak ${hh(D.peakH)}, best ${D.best}</div><p>All of this stayed encrypted on your device.</p><button type="button" class="primary share" id="wr-share">Share my card</button>`);
+  return S2;
+}
+function wrShow(i) {
+  if (!wr) return;
+  wr.i = Math.max(0, Math.min(wr.slides.length - 1, i));
+  $("wr-slide").className = `wr-slide s${wr.i % 5}`; $("wr-slide").innerHTML = wr.slides[wr.i];
+  $("wr-bars").innerHTML = wr.slides.map((_, j) => `<i class="${j < wr.i ? "done" : j === wr.i ? "cur" : ""}"><b></b></i>`).join("");
+  clearTimeout(wr.t); if (wr.i < wr.slides.length - 1) wr.t = setTimeout(() => wrShow(wr.i + 1), 6000);
+}
+function wrOpen() { const D = wrappedData(); if (!D) return; wr = { D, slides: wrappedSlides(D), i: 0 }; show("wrapped", true); document.body.style.overflow = "hidden"; wrShow(0); }
+function wrClose() { if (wr) clearTimeout(wr.t); wr = null; show("wrapped", false); document.body.style.overflow = ""; }
+async function wrCard(D) { // a 1080x1350 image to post anywhere
+  const c = document.createElement("canvas"); c.width = 1080; c.height = 1350; const x = c.getContext("2d");
+  const g = x.createLinearGradient(0, 0, 1080, 1350); g.addColorStop(0, "#2a0f12"); g.addColorStop(0.5, "#0b0d12"); g.addColorStop(1, "#0e1a33"); x.fillStyle = g; x.fillRect(0, 0, 1080, 1350);
+  const glow = (cx, cy, r, col) => { const rg = x.createRadialGradient(cx, cy, 0, cx, cy, r); rg.addColorStop(0, col); rg.addColorStop(1, "transparent"); x.fillStyle = rg; x.fillRect(0, 0, 1080, 1350); };
+  glow(200, 220, 600, "rgba(255,90,74,0.35)"); glow(900, 1150, 650, "rgba(122,167,255,0.35)");
+  x.fillStyle = "rgba(236,235,230,0.7)"; x.font = "500 34px ui-monospace, Menlo, monospace"; x.fillText("BRAIN WRAPPED · MY WEEK", 90, 150);
+  x.font = "160px system-ui, sans-serif"; x.fillText(D.type[0], 90, 400);
+  x.fillStyle = "#ecebe6"; x.font = "700 96px system-ui, sans-serif"; x.fillText(D.type[1], 90, 530);
+  const rows = [["Peak hour", hh(D.peakH)], ["Best day", D.day ? D.day[0] : "–"], ["Readings", String(D.n)], ["Best score", String(D.best)]];
+  if (D.lab) rows.push([`${D.lab.L.name}`, `${D.lab.d > 0 ? "+" : ""}${D.lab.d}`]);
+  if (D.own != null) rows.push(["Written by me", `${D.own}%`]);
+  rows.slice(0, 6).forEach(([k, v], i) => { const y = 680 + i * 95; x.fillStyle = "rgba(236,235,230,0.65)"; x.font = "400 44px system-ui, sans-serif"; x.fillText(k, 90, y); x.fillStyle = "#ecebe6"; x.font = "600 52px ui-monospace, Menlo, monospace"; x.textAlign = "right"; x.fillText(v, 990, y); x.textAlign = "left"; });
+  x.fillStyle = "rgba(236,235,230,0.6)"; x.font = "400 30px system-ui, sans-serif"; x.fillText("Read from how I type. My data stays mine.", 90, 1270);
+  return new Promise((r) => c.toBlob(r, "image/png"));
+}
+$("wr-open")?.addEventListener("click", wrOpen);
+$("wr-close")?.addEventListener("click", wrClose);
+$("wr-prev")?.addEventListener("click", () => wrShow(wr.i - 1));
+$("wr-next")?.addEventListener("click", () => { if (wr.i >= wr.slides.length - 1) return; wrShow(wr.i + 1); });
+$("wrapped")?.addEventListener("keydown", (e) => { if (e.key === "Escape") wrClose(); if (e.key === "ArrowRight") wrShow(wr.i + 1); if (e.key === "ArrowLeft") wrShow(wr.i - 1); });
+$("wrapped")?.addEventListener("click", async (e) => {
+  if (e.target.id !== "wr-share" || !wr) return;
+  const blob = await wrCard(wr.D), file = new File([blob], "brain-wrapped.png", { type: "image/png" });
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], text: `My brain type: ${wr.D.type[1]} ${wr.D.type[0]} ${SITE}` }); return; } catch { /* cancelled */ } }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "brain-wrapped.png"; document.body.appendChild(a); a.click(); a.remove();
+  status("Card saved. Post it anywhere.");
+});
 
 // ---------- think-first writing ----------
 // Watches how a piece is written (typed vs pasted, rewrites, leaving the page)
@@ -1753,7 +2005,7 @@ setInterval(pullSensor, 15000);
 // ---------- lock / unlock ----------
 function renderLocked() {
   stopCoach(false); if ($("checkin")) show("checkin", false);
-  hrStop(); eegStop(); if ($("now-rec")) { $("now-rec").innerHTML = ""; show("now-split", false); $("hr-last").textContent = ""; $("eeg-last").textContent = ""; }
+  hrStop(); eegStop(); stopPvt(); wrClose(); if ($("wr-open")) $("wr-open").hidden = true; if ($("wx-strip")) { $("wx-strip").innerHTML = ""; $("wx-head").innerHTML = ""; $("wx-plan").innerHTML = ""; $("wx-acc").textContent = ""; } if ($("now-rec")) { $("now-rec").innerHTML = ""; show("now-split", false); $("hr-last").textContent = ""; $("eeg-last").textContent = ""; }
   labPick = null; clearInterval(labTimer); if ($("lab-next")) { show("lab-next", false); show("lab-when", false); $("lab-results").innerHTML = ""; $("lab-recent").innerHTML = ""; }
   if ($("w-pad")) { wOn = false; wResult = null; $("w-text").value = ""; Object.assign(W, { typed: 0, pasted: 0, pastes: 0, biggestPaste: 0, revisions: 0, leaves: 0, leavesEarly: 0, startAt: null, lastAt: null, active: 0, pasteAfterLeave: 0, leftAt: null }); show("w-pad", false); show("w-done", false); show("w-intro", true); }
   const wasLive = live; live = null;

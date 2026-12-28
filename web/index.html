@@ -95,6 +95,7 @@
         </div>
         <div id="burnout" class="burnout" hidden></div>
         <div class="today-spark" id="today-spark" hidden></div>
+        <button type="button" class="wrapped-btn" id="wr-open" hidden><span>▶</span> Your week, story mode <i>Brain Wrapped</i></button>
       </section>
 
       <section class="panel now" id="now-panel">
@@ -108,6 +109,11 @@
             <span class="k">2 · Heart <span class="muted">(60 s, no strap)</span></span>
             <p class="now-val" id="hr-last">Fingertip on your phone's back camera.</p>
             <button type="button" class="ghost small" id="hr-start">Measure heart</button>
+          </div>
+          <div class="now-in" id="in-alert">
+            <span class="k">4 · Alertness <span class="muted">(90 s)</span></span>
+            <p class="now-val" id="pvt-last">The reaction test NASA uses on astronauts to catch tiredness.</p>
+            <button type="button" class="ghost small" id="pvt-start">Astronaut test</button>
           </div>
           <div class="now-in" id="in-brain">
             <span class="k">3 · Brain waves <span class="muted">(headband)</span></span>
@@ -123,6 +129,12 @@
           <div class="today-progress"><i id="hr-prog" style="width:0%"></i></div>
           <div class="row"><button type="button" class="ghost small" id="hr-stop">Cancel</button></div>
         </div>
+        <div class="pvt-pad" id="pvt-pad" hidden tabindex="0" aria-label="Reaction test: tap or press any key when the number appears">
+          <div class="pvt-stim" id="pvt-stim">Wait…</div>
+          <p id="pvt-msg" class="hint">When red numbers appear, tap here or press any key as fast as you can. Don't tap early.</p>
+          <div class="today-progress"><i id="pvt-prog" style="width:0%"></i></div>
+          <div class="row"><button type="button" class="ghost small" id="pvt-stop">Cancel</button></div>
+        </div>
         <div class="eeg-pad" id="eeg-pad" hidden>
           <div class="eeg-bars" id="eeg-bars"></div>
           <p id="eeg-msg" class="hint"></p>
@@ -132,6 +144,23 @@
         <div class="split-card" id="now-split" hidden></div>
         <div class="rec-card" id="now-rec"></div>
       </section>
+
+      <section class="panel wx" id="wx-panel">
+        <header><h2>Brain Weather</h2><span class="note">your brain's forecast, hour by hour</span></header>
+        <div class="wx-tabs" id="wx-tabs"><button type="button" class="ghost small" data-wx-day="0">Today</button><button type="button" class="ghost small on" data-wx-day="1">Tomorrow</button></div>
+        <div class="wx-head" id="wx-head"></div>
+        <div class="wx-strip" id="wx-strip"></div>
+        <div class="wx-ifs"><span class="k">What if…</span><div class="wx-chips" id="wx-ifs"></div><p class="hint" id="wx-if-note"></p></div>
+        <div class="wx-plan" id="wx-plan"></div>
+        <p class="hint" id="wx-acc"></p>
+      </section>
+
+      <div class="wrapped" id="wrapped" hidden role="dialog" aria-label="Brain Wrapped">
+        <div class="wr-bars" id="wr-bars"></div>
+        <button type="button" class="wr-x" id="wr-close" aria-label="Close">×</button>
+        <div class="wr-slide" id="wr-slide"></div>
+        <div class="wr-nav"><button type="button" id="wr-prev" aria-label="Back"></button><button type="button" id="wr-next" aria-label="Next"></button></div>
+      </div>
 
       <section class="panel" id="coins" hidden>
         <header><h2>Get free test coins</h2><span class="note">the automatic ones did not come through</span></header>
