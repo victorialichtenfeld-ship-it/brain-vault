@@ -1561,7 +1561,8 @@ function stopPvt() { if (!pvt) return; clearTimeout(pvt.timer); clearTimeout(pvt
 $("pvt-start")?.addEventListener("click", pvtStart);
 $("pvt-stop")?.addEventListener("click", (e) => { e.stopPropagation(); stopPvt(); });
 $("pvt-pad")?.addEventListener("pointerdown", (e) => { if (e.target.closest("#pvt-stop")) return; e.preventDefault(); pvtHit(e.timeStamp || performance.now()); });
-$("pvt-pad")?.addEventListener("keydown", (e) => { if (e.repeat || e.key === "Tab" || e.key === "Escape") { if (e.key === "Escape") stopPvt(); return; } e.preventDefault(); pvtHit(e.timeStamp || performance.now()); });
+// Any key counts while the test runs, wherever focus has gone (a status message or a toast can't eat your reaction).
+document.addEventListener("keydown", (e) => { if (!pvt || e.repeat || e.key === "Tab" || e.metaKey || e.ctrlKey) return; if (e.key === "Escape") return stopPvt(); e.preventDefault(); pvtHit(e.timeStamp || performance.now()); }, true);
 
 // ---------- brain weather: an hour-by-hour forecast of your brain ----------
 // From your own readings: a time-of-day curve (smoothed across nearby hours,
