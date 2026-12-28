@@ -2016,12 +2016,20 @@ function renderLocked() {
   redraw = () => {};
   show("notice", false); show("app", false); show("locked", true);
   const has = !!readKeystore();
-  show("f-unlock", has); show("f-create", !has);
+  show("f-unlock", has); show("f-create", !has); for (const f of ["f-recover", "f-startover", "f-words"]) if ($(f)) show(f, false);
+  if ($("sw-list")) { $("sw-list").innerHTML = ""; $("sw-list").hidden = true; $("sw-msg").textContent = ""; }
   $("locked-title").textContent = has ? "Unlock your vault" : "Create your vault";
   $("unlock-msg").className = "hint";
   $("unlock-msg").textContent = "";
 }
 
+// The vault key is a standard 12-word recovery phrase (BIP-39). The words
+// rebuild the exact same key, so they restore the vault with a new password,
+// on this device or a new one. They are shown once at creation and again
+// only after typing the password.
+const lockForms = (id) => { for (const f of ["f-unlock", "f-create", "f-recover", "f-startover", "f-words"]) show(f, f === id); $("unlock-msg").textContent = ""; $("unlock-msg").className = "hint"; };
+const putWords = (ol, phrase) => { ol.innerHTML = phrase.split(" ").map((w) => `<li>${esc(w)}</li>`).join(""); ol.hidden = false; };
+let pendingWallet = null;
 $("f-create").addEventListener("submit", async (e) => {
   e.preventDefault();
   const m = $("unlock-msg"), pw = $("create-pw").value;
@@ -2032,11 +2040,62 @@ $("f-create").addEventListener("submit", async (e) => {
     const json = await w.encrypt(pw, (p) => { m.className = "hint"; m.textContent = `Encrypting key… ${Math.round(p * 100)}%`; });
     try { localStorage.setItem(KEYSTORE, json); } catch { throw new Error("This browser blocks local storage, so the key cannot be kept. Use a normal (non-private) window."); }
     $("create-pw").value = $("create-pw2").value = "";
-    m.textContent = "";
-    await start(new ethers.Wallet(w.privateKey));
+    pendingWallet = w;
+    putWords($("words-list"), w.mnemonic.phrase);
+    $("words-ok").checked = false; $("words-go").disabled = true;
+    lockForms("f-words"); $("locked-title").textContent = "One last thing";
   } catch (err) {
     fail(errText(err));
   }
+});
+$("words-ok")?.addEventListener("change", () => { $("words-go").disabled = !$("words-ok").checked; });
+$("words-copy")?.addEventListener("click", async () => { if (!pendingWallet) return; try { await navigator.clipboard.writeText(pendingWallet.mnemonic.phrase); $("unlock-msg").className = "hint"; $("unlock-msg").textContent = "Copied. Paste them into your password manager, then clear your clipboard."; } catch { $("unlock-msg").textContent = "Copy blocked: write them down instead."; } });
+$("words-go")?.addEventListener("click", async () => {
+  if (!pendingWallet || !$("words-ok").checked) return;
+  const w = pendingWallet; pendingWallet = null; $("words-list").innerHTML = "";
+  try { await start(new ethers.Wallet(w.privateKey)); } catch (err) { $("unlock-msg").className = "hint err"; $("unlock-msg").textContent = errText(err); }
+});
+$("forgot")?.addEventListener("click", () => { $("recover-intro").textContent = "Type the 12 recovery words you saved when you made your vault, in order. Then pick a new password."; lockForms("f-recover"); $("locked-title").textContent = "Forgot your password"; $("rec-words").focus(); });
+$("have-vault")?.addEventListener("click", () => { $("recover-intro").textContent = "Moving to a new phone or browser? Type your 12 recovery words to bring your vault here, then pick a password for this device."; lockForms("f-recover"); $("locked-title").textContent = "Restore your vault"; $("rec-words").focus(); });
+$("rec-back")?.addEventListener("click", () => renderLocked());
+$("start-over")?.addEventListener("click", () => { lockForms("f-startover"); $("locked-title").textContent = "Start over"; });
+$("so-no")?.addEventListener("click", () => renderLocked());
+$("so-yes")?.addEventListener("click", () => {
+  const old = readKeystore();
+  if (old) { try { localStorage.setItem(`brainvault.keystore.old.${Date.now()}`, old); localStorage.removeItem(KEYSTORE); } catch {} }
+  renderLocked();
+  $("unlock-msg").className = "hint"; $("unlock-msg").textContent = "Your old vault is put aside. Make a new one, and save the recovery words this time.";
+});
+$("f-recover")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const m = $("unlock-msg"), fail = (t) => { m.className = "hint err"; m.textContent = t; };
+  const phrase = $("rec-words").value.toLowerCase().replace(/[^a-z\s]/g, " ").trim().split(/\s+/).join(" ");
+  const pw = $("rec-pw").value;
+  if (pw !== $("rec-pw2").value) return fail("The two passwords do not match.");
+  const n = phrase ? phrase.split(" ").length : 0;
+  if (n !== 12 && n !== 24) return fail(`That's ${n} word${n === 1 ? "" : "s"}. You need all 12, in order.`);
+  let w;
+  try { w = ethers.Wallet.fromPhrase(phrase); } catch { return fail("Those words don't work. Check the spelling and the order."); }
+  try {
+    const json = await w.encrypt(pw, (p) => { m.className = "hint"; m.textContent = `Locking with your new password… ${Math.round(p * 100)}%`; });
+    const old = readKeystore();
+    let other = false;
+    if (old) { try { other = JSON.parse(old).address?.toLowerCase() !== w.address.slice(2).toLowerCase(); } catch { other = true; } if (other) localStorage.setItem(`brainvault.keystore.old.${Date.now()}`, old); }
+    localStorage.setItem(KEYSTORE, json);
+    $("rec-words").value = $("rec-pw").value = $("rec-pw2").value = "";
+    await start(new ethers.Wallet(w.privateKey));
+    status(other ? "Restored the vault those words belong to. The vault that was on this device before is kept aside." : "Vault restored with your new password. Everything's back.");
+  } catch (err) { fail(errText(err)); }
+});
+$("f-showwords")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const m = $("sw-msg");
+  try {
+    const w = await ethers.Wallet.fromEncryptedJson(readKeystore(), $("sw-pw").value, (p) => { m.textContent = `Checking… ${Math.round(p * 100)}%`; });
+    $("sw-pw").value = "";
+    if (!w.mnemonic) { m.textContent = "This vault was made before recovery words existed, so it has none. Keep your password safe."; return; }
+    putWords($("sw-list"), w.mnemonic.phrase); m.textContent = "Write them down, then close this page section. They hide again when you lock.";
+  } catch (err) { m.textContent = /(invalid|incorrect) password/i.test(err.message) ? "Wrong password." : errText(err); }
 });
 
 $("f-unlock").addEventListener("submit", async (e) => {

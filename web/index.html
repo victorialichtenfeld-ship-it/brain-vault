@@ -51,13 +51,35 @@
           <h2 id="locked-title">Unlock your vault</h2>
           <form id="f-unlock" class="wrap" hidden>
             <label>Vault password<input id="unlock-pw" type="password" autocomplete="current-password" required></label>
-            <div class="row"><button class="primary big" type="submit">Unlock</button></div>
+            <div class="row"><button class="primary big" type="submit">Unlock</button><button type="button" class="textlink" id="forgot">Forgot password?</button></div>
           </form>
+          <form id="f-recover" class="wrap" hidden>
+            <p class="hint" id="recover-intro">Type the 12 recovery words you saved when you made your vault, in order. Then pick a new password.</p>
+            <label>Recovery words<textarea id="rec-words" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="word1 word2 word3 …"></textarea></label>
+            <label>New password (at least 10 characters)<input id="rec-pw" type="password" minlength="10" autocomplete="new-password" required></label>
+            <label>Repeat new password<input id="rec-pw2" type="password" minlength="10" autocomplete="new-password" required></label>
+            <div class="row"><button class="primary big" type="submit">Restore my vault</button><button type="button" class="textlink" id="rec-back">Back</button></div>
+            <p class="hint">No recovery words? <button type="button" class="textlink" id="start-over">Start a new vault instead</button></p>
+          </form>
+          <div id="f-startover" class="wrap" hidden>
+            <p><b>Start a new vault?</b></p>
+            <p class="hint">Without your password or recovery words, nobody can open the old vault, not even us. That's what keeps it private. A new vault starts empty. The old locked one is kept on this device in case you remember the password later.</p>
+            <div class="row"><button type="button" class="primary big" id="so-yes">Yes, start a new vault</button><button type="button" class="textlink" id="so-no">Cancel</button></div>
+          </div>
+          <div id="f-words" class="wrap" hidden>
+            <p><b>Save your 12 recovery words</b></p>
+            <p class="hint">If you forget your password, these words are the <b>only</b> way back in. Write them on paper or save them in your password manager. Never share them: anyone with them can open your vault.</p>
+            <ol class="words" id="words-list"></ol>
+            <div class="row"><button type="button" class="ghost small" id="words-copy">Copy words</button></div>
+            <label class="check"><input type="checkbox" id="words-ok"> I saved my recovery words</label>
+            <div class="row"><button type="button" class="primary big" id="words-go" disabled>Open my vault</button></div>
+          </div>
           <form id="f-create" class="wrap" hidden>
-            <p class="hint">A key is made in this browser and locked with your password. It never leaves this device. Forget the password and the vault is gone for good.</p>
+            <p class="hint">A key is made in this browser and locked with your password. It never leaves this device. You'll also get 12 recovery words, in case you forget the password.</p>
             <label>Password (at least 10 characters)<input id="create-pw" type="password" minlength="10" autocomplete="new-password" required></label>
             <label>Repeat password<input id="create-pw2" type="password" minlength="10" autocomplete="new-password" required></label>
             <div class="row"><button class="primary big" type="submit">Create my vault</button></div>
+            <p class="hint">Already have a vault? <button type="button" class="textlink" id="have-vault">Restore it with your recovery words</button></p>
           </form>
           <p class="hint" id="unlock-msg"></p>
         </div>
@@ -306,6 +328,15 @@
 
       <details class="advanced" id="advanced">
         <summary><span>Privacy &amp; proof</span><span class="note">which apps can read your data · your blockchain records</span></summary>
+        <section class="panel" id="recovery-panel">
+          <header><h2>Recovery words</h2><span class="note">your way back in if you forget the password</span></header>
+          <form class="wrap" id="f-showwords">
+            <p class="hint">Type your password to see your 12 recovery words. Write them down somewhere safe.</p>
+            <div class="pay-row"><input id="sw-pw" type="password" autocomplete="current-password" placeholder="Your vault password" required><button type="submit" class="ghost small">Show words</button></div>
+            <ol class="words" id="sw-list" hidden></ol>
+            <p class="hint" id="sw-msg"></p>
+          </form>
+        </section>
         <section class="panel">
           <header><h2>Who can read it</h2><span class="note">enforced on chain</span></header>
           <form class="pay" id="pay">
