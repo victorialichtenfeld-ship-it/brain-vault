@@ -156,6 +156,25 @@
         <p class="hint" id="status" aria-live="polite">Your typing rhythm is the signal. Only key timing is recorded, never the letters.</p>
       </section>
 
+        <section class="panel lab" id="lab-panel">
+          <header><h2>Brain Experiments</h2><span class="note">what things really do to your brain</span></header>
+          <p class="lead-in">Coffee, a drink, a bad night, a workout, a medicine. Everyone says what they <i>should</i> do to you. This measures what they <b>actually</b> do to <b>you</b>: tap what you just had, keep taking readings, and the vault draws your own before-and-after curve.</p>
+          <div class="lab-tags" id="lab-tags"></div>
+          <div class="lab-when" id="lab-when" hidden>
+            <span class="k" id="lab-when-title"></span>
+            <input id="lab-name" type="text" maxlength="40" placeholder="Name it (e.g. ibuprofen, matcha)" autocomplete="off" list="lab-names" hidden>
+            <datalist id="lab-names"></datalist>
+            <div class="lab-chips" id="lab-chips"></div>
+          </div>
+          <div class="lab-next" id="lab-next" hidden><span class="flowdot"></span><span id="lab-next-text"></span><button type="button" class="primary small" id="lab-read" hidden>Take a reading</button></div>
+          <ul class="lab-recent" id="lab-recent"></ul>
+          <div class="lab-results" id="lab-results"></div>
+          <details class="lab-test" id="lab-test">
+            <summary>Test it properly <span class="muted">(a real one-person trial)</span></summary>
+            <div id="lab-test-body"></div>
+          </details>
+        </section>
+
         <section class="panel write" id="write-panel">
           <header><h2>Think-First writing</h2><span class="note">stay the author when AI is around</span></header>
           <div id="w-intro">

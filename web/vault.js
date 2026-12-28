@@ -517,6 +517,7 @@ async function loadTrend() {
   renderToday(trendPts, rows.length);
   renderFocusCost();
   renderAuthor();
+  renderLab();
   renderAccuracy(rows);
   renderHabit();
 }
@@ -963,6 +964,244 @@ function renderFocusCost() {
   $("fc-note").innerHTML = lines.join(" ");
 }
 
+// ---------- brain experiments ----------
+// Personal before/after curves (n-of-1 science). You tag what you had; each
+// reading in the hours after is compared with your OWN readings at the same
+// time of day on untagged days, so "you're always slow at 3 pm" doesn't get
+// blamed on the coffee. Effects are averaged per occasion (one busy day can't
+// dominate) and get a confidence from how often they repeat. Studies behind
+// the idea: at-home typing tracked medicine response over 24 weeks (Matarazzo
+// 2019), typing timing caught post-sleep grogginess (Giancardo 2015).
+const STD_W = [[-3, 0, "Before"], [0, 1, "0–1 h"], [1, 3, "1–3 h"], [3, 6, "3–6 h"], [6, 12, "6–12 h"]];
+const LONG_W = [...STD_W, [12, 36, "Next day"]];
+const SLEEP_W = [[0, 4, "Morning"], [4, 9, "Afternoon"], [9, 16, "Evening"]];
+const LAB = {
+  coffee: { ic: "☕", name: "Coffee", w: STD_W, what: "coffee" },
+  energy: { ic: "⚡", name: "Energy drink", w: STD_W, what: "an energy drink" },
+  alcohol: { ic: "🍷", name: "Alcohol", w: LONG_W, what: "a drink", local: true },
+  badsleep: { ic: "😴", name: "Bad night", w: SLEEP_W, what: "a bad night", sleep: true },
+  goodsleep: { ic: "🌙", name: "Great night", w: SLEEP_W, what: "a great night's sleep", sleep: true },
+  workout: { ic: "🏃", name: "Workout", w: STD_W, what: "a workout" },
+  outside: { ic: "🌳", name: "Time outside", w: STD_W, what: "time outside" },
+  social: { ic: "📱", name: "Scrolling", w: STD_W, what: "scrolling social media" },
+  meal: { ic: "🍝", name: "Big meal", w: STD_W, what: "a big meal" },
+  sugar: { ic: "🍩", name: "Sugar", w: STD_W, what: "sugar" },
+  meds: { ic: "💊", name: "Medicine", w: LONG_W, what: "", named: true, meds: true },
+  custom: { ic: "✏️", name: "Other", w: LONG_W, what: "", named: true },
+};
+const H = 3600;
+let labPick = null, labTimer = null;
+const labKeyOf = (t) => (LAB[t.kind]?.named ? `${t.kind}:${(t.name || "").toLowerCase()}` : t.kind);
+const labLabel = (key) => { const [kind, name] = key.split(":"); const k = LAB[kind]; return { ...k, name: name ? name[0].toUpperCase() + name.slice(1) : k.name, what: name || k.what }; };
+const brainOf = (p) => readinessOf(p);
+const hourOf = (ts) => { const d = new Date(ts * 1000); return d.getHours() + d.getMinutes() / 60; };
+const hourGap = (a, b) => { const d = Math.abs(a - b) % 24; return Math.min(d, 24 - d); };
+// Effect of one tag key on your readings, window by window.
+function labEffect(key, pts) {
+  const tags = (checkins._tags || []).filter((t) => labKeyOf(t) === key).map((t) => t.at / 1000);
+  const W = labLabel(key).w, maxH = W[W.length - 1][1];
+  // "Usual" = readings with nothing logged around them (any tag), so one
+  // thing's after-effects (a hangover) can't leak into another's baseline.
+  const spans = (checkins._tags || []).map((t) => { const w = labLabel(labKeyOf(t)).w; return [t.at / 1000 - 3 * H, t.at / 1000 + w[w.length - 1][1] * H]; });
+  const clean = pts.filter((p) => !spans.some(([a, b]) => p.at > a && p.at < b));
+  const metrics = { brain: brainOf, focus: (p) => p.focus, energy: (p) => 100 - p.fatigue, calm: (p) => 100 - p.stress };
+  const ctrl = (p, f) => { // your usual at this time of day, from untagged readings
+    const near = clean.filter((c) => hourGap(hourOf(c.at), hourOf(p.at)) <= 2);
+    const pool = near.length >= 3 ? near : clean.length >= 3 ? clean : null;
+    return pool ? avg(pool.map(f)) : f({ focus: 50, fatigue: 50, stress: 50 });
+  };
+  const wins = W.map(([a, b, label]) => {
+    const per = {}; // metric -> list of per-occasion mean deltas
+    for (const t of tags) {
+      const inW = pts.filter((p) => p.at >= t + a * H && p.at < t + b * H);
+      if (!inW.length) continue;
+      for (const [m, f] of Object.entries(metrics)) (per[m] ||= []).push(avg(inW.map((p) => f(p) - ctrl(p, f))));
+    }
+    const out = { label, a, b, n: (per.brain || []).length };
+    for (const m of Object.keys(metrics)) {
+      const xs = per[m] || [];
+      out[m] = xs.length ? Math.round(avg(xs)) : null;
+      if (m === "brain") { // how many "standard errors" the effect is from zero; noise floor of 4 points
+        const sd = xs.length > 1 ? Math.sqrt(xs.reduce((s, x) => s + (x - avg(xs)) ** 2, 0) / (xs.length - 1)) : 0;
+        out.t = xs.length > 1 ? avg(xs) / (Math.max(sd, 4) / Math.sqrt(xs.length)) : 0;
+      }
+    }
+    return out;
+  });
+  return { key, times: tags.length, wins, tags };
+}
+const LAB_MIN = 5; // smaller changes than this are within normal day-to-day wobble
+function labConfidence(w) {
+  if (!w || !w.n) return ["early", "No readings yet"];
+  if (Math.abs(w.brain) < LAB_MIN) return w.n >= 3 ? ["likely", "Little effect"] : ["early", `Early sign · ${3 - w.n} more time${3 - w.n === 1 ? "" : "s"}`];
+  if (w.n >= 3 && Math.abs(w.t) >= 2.5) return ["clear", "Clear effect"];
+  if (w.n >= 2 && Math.abs(w.t) >= 1.5) return ["likely", "Likely"];
+  const need = Math.max(1, 3 - w.n);
+  return ["early", `Early sign · ${need} more time${need === 1 ? "" : "s"}`];
+}
+const sign = (d) => (d > 0 ? "+" : "") + d;
+function labVerdict(eff) {
+  const L = labLabel(eff.key), after = eff.wins.filter((w) => w.a >= 0 && w.n);
+  const before = eff.wins.find((w) => w.a < 0 && w.n);
+  if (!after.length) return { text: `Logged ${eff.times} time${eff.times === 1 ? "" : "s"}. Take a reading in the hours after it to draw your curve.`, peak: null };
+  const peak = after.reduce((m, w) => (Math.abs(w.brain) > Math.abs(m.brain) ? w : m), after[0]);
+  const PHRASE = { "0–1 h": "within the first hour", "1–3 h": "1 to 3 hours after", "3–6 h": "3 to 6 hours after", "6–12 h": "6 to 12 hours after", "Next day": "the next day" };
+  const when = (w) => (L.sleep ? `in the ${w.label.toLowerCase()}` : PHRASE[w.label] || w.label);
+  const parts = [], dims = [["focus", "focus"], ["energy", "energy"], ["calm", "calm"]];
+  const main = dims.filter(([m]) => peak[m] != null).sort((x, y) => Math.abs(peak[y[0]]) - Math.abs(peak[x[0]]))[0];
+  if (peak.brain >= LAB_MIN) {
+    parts.push(`${L.ic} ${L.name} <b class="up">lifts you ${sign(peak.brain)}</b> ${when(peak)}${main && Math.abs(peak[main[0]]) >= 5 ? `, mostly your ${main[1]} (${sign(peak[main[0]])})` : ""}.`);
+    const crash = after.find((w) => w.a > peak.a && w.brain <= -LAB_MIN);
+    if (crash) parts.push(`Then you <b class="down">crash ${sign(crash.brain)}</b> ${when(crash)}.`);
+    else { const last = after.filter((w) => w.a > peak.a && w.brain >= 3).pop(); if (last && !L.sleep) parts.push(`It lasts about ${last.b} hours.`); }
+  } else if (peak.brain <= -LAB_MIN) {
+    parts.push(`${L.ic} ${L.name} <b class="down">drags you down ${sign(peak.brain)}</b> ${when(peak)}${main && Math.abs(peak[main[0]]) >= 5 ? `, mostly your ${main[1]} (${sign(peak[main[0]])})` : ""}.`);
+    const nd = after.find((w) => w.label === "Next day" && w.brain <= -LAB_MIN && w !== peak);
+    if (nd) parts.push(`<b class="down">Still ${sign(nd.brain)} the next day.</b>`);
+  } else parts.push(`${L.ic} ${L.name} <b>doesn't change your brain much</b> so far (${sign(peak.brain)} at most).`);
+  const why = [];
+  if (before && before.brain <= -4 && before.n >= 2) why.push(`You usually reach for it when you're already low (${sign(before.brain)} before).`);
+  // timing: morning vs afternoon occasions, when there are enough of each
+  if (!L.sleep && eff.tags.length >= 4) {
+    const am = eff.tags.filter((t) => hourOf(t) < 13), pm = eff.tags.filter((t) => hourOf(t) >= 13);
+    const fx = (ts) => { const ds = ts.map((t) => { const r = trendPts.filter((p) => p.at >= t + peak.a * H && p.at < t + peak.b * H); return r.length ? avg(r.map(brainOf)) - 50 : null; }).filter((x) => x != null); return ds.length >= 2 ? Math.round(avg(ds)) : null; };
+    const A = fx(am), P = fx(pm);
+    if (A != null && P != null && Math.abs(A - P) >= 5) why.push(`It works ${A > P ? "better before 1 pm" : "better after 1 pm"} (${sign(A > P ? A : P)} vs ${sign(A > P ? P : A)}).`);
+  }
+  return { text: parts.join(" "), why: why.join(" "), peak };
+}
+function labChart(eff) {
+  const ws = eff.wins, Wd = 340, Ht = 150, padX = 26, top = 22, bot = 118, mid = (top + bot) / 2, R = 25;
+  const xOf = (i) => padX + (i * (Wd - 2 * padX)) / Math.max(1, ws.length - 1), yOf = (d) => mid - (Math.max(-R, Math.min(R, d)) / R) * (bot - top) / 2;
+  const pts = ws.map((w, i) => (w.n ? [xOf(i), yOf(w.brain), w] : null));
+  const seg = pts.filter(Boolean), path = seg.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
+  const area = seg.length > 1 ? `<path class="area-up" d="${path}L${seg[seg.length - 1][0]},${mid}L${seg[0][0]},${mid}Z" clip-path="url(#cu-${eff.key.replace(/\W/g, "")})"/><path class="area-down" d="${path}L${seg[seg.length - 1][0]},${mid}L${seg[0][0]},${mid}Z" clip-path="url(#cd-${eff.key.replace(/\W/g, "")})"/>` : "";
+  const id = eff.key.replace(/\W/g, "");
+  return `<div class="lab-chart"><svg viewBox="0 0 ${Wd} ${Ht}" role="img" aria-label="${esc(labLabel(eff.key).name)}: change in your brain score after, by time">
+    <defs><clipPath id="cu-${id}"><rect x="0" y="0" width="${Wd}" height="${mid}"/></clipPath><clipPath id="cd-${id}"><rect x="0" y="${mid}" width="${Wd}" height="${Ht}"/></clipPath></defs>
+    <line class="zero" x1="${padX - 10}" x2="${Wd - padX + 10}" y1="${mid}" y2="${mid}"/>
+    ${area}${seg.length > 1 ? `<path class="ln" d="${path}"/>` : ""}
+    ${pts.map((p) => p ? `<circle class="dot ${p[2].n < 2 ? "weak" : p[2].brain >= LAB_MIN ? "up" : p[2].brain <= -LAB_MIN ? "down" : "flat"}" cx="${p[0]}" cy="${p[1]}" r="5"/><text class="v" x="${p[0]}" y="${p[1] + (p[2].brain >= 0 ? -10 : 18)}">${sign(p[2].brain)}</text>` : "").join("")}
+    ${ws.map((w, i) => `<text class="x" x="${xOf(i)}" y="${Ht - 12}">${w.label}</text>`).join("")}
+  </svg></div>`;
+}
+function labCard(eff, example = false) {
+  const L = labLabel(eff.key), v = labVerdict(eff), [cls, conf] = labConfidence(v.peak);
+  const split = v.peak ? `<div class="lab-split">${[["Focus", "focus"], ["Energy", "energy"], ["Calm", "calm"]].map(([k, m]) => `<div><span class="k">${k}</span><b class="${v.peak[m] >= 4 ? "up" : v.peak[m] <= -4 ? "down" : ""}">${sign(v.peak[m] ?? 0)}</b></div>`).join("")}</div>` : "";
+  return `<div class="lab-card${example ? " example" : ""}" data-key="${esc(eff.key)}">
+    <div class="head"><span class="ic">${L.ic}</span><strong>${esc(L.name)}</strong><span class="muted">${example ? "Example of what you'll see" : `logged ${eff.times}×`}</span><span class="pill ${cls}">${example ? "Example" : conf}</span></div>
+    <p class="verdict">${v.text}</p>${v.why ? `<p class="why">${v.why}</p>` : ""}
+    ${v.peak ? `<span class="lab-legend"><i></i> your usual · line = change in your brain score after</span>` + labChart(eff) + split : ""}
+    ${L.meds ? `<p class="warn">Never change a medicine or dose because of this. Bring the curve to your doctor: it's your data to share.</p>` : ""}
+    ${L.local && !example ? `<p class="why">Kept only on this device, encrypted. Never shared unless you choose.</p>` : ""}
+  </div>`;
+}
+function renderLab() {
+  const box = $("lab-tags"); if (!box) return;
+  const tags = checkins._tags || [], counts = {};
+  for (const t of tags) counts[t.kind] = (counts[t.kind] || 0) + 1;
+  box.innerHTML = Object.entries(LAB).map(([k, L]) => `<button type="button" class="lab-tag${labPick === k ? " on" : ""}" data-kind="${k}"><span class="ic">${L.ic}</span>${L.name}${counts[k] ? `<span class="n">${counts[k]}</span>` : ""}</button>`).join("");
+  $("lab-recent").innerHTML = tags.slice(-4).reverse().map((t) => { const L = labLabel(labKeyOf(t)); return `<li>${L.ic} ${esc(L.name)} · ${new Date(t.at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }).replace(":00", "")}<button type="button" data-undo="${t.at}" aria-label="Remove">×</button></li>`; }).join("");
+  $("lab-names").innerHTML = [...new Set(tags.filter((t) => t.name).map((t) => t.name))].map((n) => `<option value="${esc(n)}">`).join("");
+  const keys = [...new Set(tags.map(labKeyOf))].sort((a, b) => tags.filter((t) => labKeyOf(t) === b).length - tags.filter((t) => labKeyOf(t) === a).length);
+  if (!keys.length) {
+    const ex = { key: "coffee", times: 6, tags: [], wins: [[-3, 0, "Before", -7, 2], [0, 1, "0–1 h", 9, 5], [1, 3, "1–3 h", 12, 5], [3, 6, "3–6 h", -6, 4], [6, 12, "6–12 h", -1, 3]].map(([a, b, label, d, n]) => ({ a, b, label, n, brain: d, focus: Math.round(d * 1.3), energy: d, calm: Math.round(-Math.abs(d) / 3), t: 3 })) };
+    $("lab-results").innerHTML = labCard(ex, true);
+  } else if (!trendPts.length) {
+    const need = BASELINE_MIN + 1 - S.sessions.length;
+    $("lab-results").innerHTML = `<div class="lab-card"><p class="verdict">Tagged. Your curves appear once the vault knows your normal${need > 0 ? `: ${need} more reading${need === 1 ? "" : "s"} to go` : ""}.</p></div>`;
+  } else $("lab-results").innerHTML = keys.map((k) => labCard(labEffect(k, trendPts))).join("");
+  renderLabTest(); renderLabNext();
+}
+function renderLabNext() {
+  const at = checkins._labNext, box = $("lab-next"); if (!box) return;
+  clearInterval(labTimer);
+  if (!at || Date.now() - at > 2 * H * 1000) { box.hidden = true; return; }
+  const tick = () => {
+    const left = at - Date.now();
+    if (left > 0) { $("lab-next-text").textContent = `Next reading in ${Math.ceil(left / 60000)} min, to catch the effect.`; show("lab-read", false); }
+    else { $("lab-next-text").textContent = "Now's the time: take a reading to see the effect."; show("lab-read", true); }
+  };
+  tick(); box.hidden = false; labTimer = setInterval(tick, 30000);
+}
+async function labSave(kind, agoMin) {
+  const L = LAB[kind], name = L.named ? $("lab-name").value.trim().slice(0, 40) : "";
+  if (L.named && !name) { $("lab-name").focus(); return status("Give it a name first.", true); }
+  const at = Date.now() - agoMin * 60000;
+  (checkins._tags ||= []).push({ kind, at, ...(name ? { name } : {}) });
+  if (checkins._tags.length > 2000) checkins._tags.splice(0, checkins._tags.length - 2000);
+  checkins._labNext = L.sleep ? null : at + 60 * 60000;
+  await saveCheckins();
+  labPick = null; show("lab-when", false); $("lab-name").value = "";
+  renderLab();
+  status(L.sleep ? `Logged ${labLabel(labKeyOf({ kind, name })).what}. Take readings this morning, afternoon and evening.` : `Logged. Take a reading now if you can (your "before"), and another in about an hour.`);
+}
+$("lab-tags")?.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-kind]"); if (!b) return;
+  const kind = b.dataset.kind, L = LAB[kind];
+  if (labPick === kind) { labPick = null; show("lab-when", false); renderLab(); return; }
+  labPick = kind;
+  $("lab-when-title").textContent = L.sleep ? `${L.ic} ${L.name}: log it for this morning` : `${L.ic} ${L.name}: when?`;
+  $("lab-name").hidden = !L.named;
+  $("lab-chips").innerHTML = (L.sleep ? [["Last night", 0]] : [["Just now", 0], ["30 min ago", 30], ["1 h ago", 60], ["2 h ago", 120]])
+    .map(([t, m]) => `<button type="button" class="ghost small" data-ago="${m}">${t}</button>`).join("");
+  show("lab-when", true); renderLab();
+  if (L.named) $("lab-name").focus();
+});
+$("lab-chips")?.addEventListener("click", (e) => { const b = e.target.closest("[data-ago]"); if (b && labPick) labSave(labPick, Number(b.dataset.ago)).catch((err) => status(errText(err), true)); });
+$("lab-recent")?.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-undo]"); if (!b) return;
+  checkins._tags = (checkins._tags || []).filter((t) => String(t.at) !== b.dataset.undo);
+  await saveCheckins(); renderLab(); status("Removed.");
+});
+$("lab-read")?.addEventListener("click", () => { checkins._labNext = null; saveCheckins(); show("lab-next", false); $("rec").scrollIntoView({ block: "center" }); $("rec").click(); });
+// ----- test it properly: a randomised on/off trial on yourself -----
+// Days come in pairs, each pair randomly ON-OFF or OFF-ON, so a busy week or
+// a weekend can't fake the result. Day scores are compared, ON vs OFF.
+const labDay = (d) => d.toDateString();
+function labTestDays(x) { const s = new Date(x.start); return x.plan.map((on, i) => { const d = new Date(s); d.setDate(s.getDate() + i); return { on, d, key: labDay(d) }; }); }
+function labTestResult(x) {
+  const byDay = {}; for (const p of trendPts) (byDay[labDay(new Date(p.at * 1000))] ||= []).push(p);
+  const days = labTestDays(x).filter((d) => byDay[d.key]);
+  const on = days.filter((d) => d.on).map((d) => avg(byDay[d.key].map(brainOf))), off = days.filter((d) => !d.on).map((d) => avg(byDay[d.key].map(brainOf)));
+  const onF = days.filter((d) => d.on).map((d) => avg(byDay[d.key].map((p) => p.focus))), offF = days.filter((d) => !d.on).map((d) => avg(byDay[d.key].map((p) => p.focus)));
+  if (!on.length || !off.length) return { on: on.length, off: off.length };
+  const v = (xs) => (xs.length > 1 ? xs.reduce((s, y) => s + (y - avg(xs)) ** 2, 0) / (xs.length - 1) : 25);
+  const diff = avg(on) - avg(off), se = Math.sqrt(Math.max(v(on), 9) / on.length + Math.max(v(off), 9) / off.length);
+  return { on: on.length, off: off.length, diff: Math.round(diff), focus: Math.round(avg(onF) - avg(offF)), t: diff / se };
+}
+function renderLabTest() {
+  const body = $("lab-test-body"); if (!body) return;
+  const x = checkins._test;
+  const kinds = Object.entries(LAB).filter(([, L]) => !L.sleep && !L.named);
+  if (!x) {
+    body.innerHTML = `<p>Want proof, not a hunch? Pick one thing. For 8 days the vault tells you each morning: <b>ON</b> (have it as usual) or <b>OFF</b> (skip it), in a random order so nothing else can fake the result. Take one reading a day. At the end you get a straight answer. Scientists call this an <b>n-of-1 trial</b>, a study on just you.</p>
+      <div class="row"><select id="lab-test-kind">${kinds.map(([k, L]) => `<option value="${k}">${L.ic} ${L.name}</option>`).join("")}</select>
+      <select id="lab-test-len"><option value="8">8 days</option><option value="14">14 days</option></select>
+      <button type="button" class="primary small" id="lab-test-start">Start the test</button></div>`;
+    return;
+  }
+  const L = LAB[x.kind], days = labTestDays(x), today = labDay(new Date()), idx = days.findIndex((d) => d.key === today);
+  const read = new Set(trendPts.map((p) => labDay(new Date(p.at * 1000))));
+  const over = Date.now() > days[days.length - 1].d.getTime() + 86400000 - 1 || idx === -1 && Date.now() > new Date(x.start).getTime();
+  const r = labTestResult(x), [cls, conf] = r.t == null ? ["early", ""] : Math.abs(r.t) >= 2 && r.on >= 3 && r.off >= 3 ? ["clear", "Clear result"] : Math.abs(r.t) >= 1.2 ? ["likely", "Likely"] : ["early", "Not clear"];
+  const res = r.diff == null ? `<p>Results show once you have at least one ON and one OFF day with a reading.</p>`
+    : `<div class="lab-card"><div class="head"><span class="ic">${L.ic}</span><strong>${over ? "Result" : "So far"}</strong><span class="muted">${r.on} ON · ${r.off} OFF days</span><span class="pill ${cls}">${conf}</span></div>
+      <p class="verdict">On ${L.name.toLowerCase()} days your brain score was <b class="${r.diff >= 3 ? "up" : r.diff <= -3 ? "down" : ""}">${sign(r.diff)}</b> ${r.diff >= 0 ? "higher" : "lower"} than on days without (focus ${sign(r.focus)}).${Math.abs(r.diff) < 3 ? ` <b>It barely matters for you.</b>` : ""}</p></div>`;
+  body.innerHTML = `${idx >= 0 ? `<div class="lab-today"><b>Day ${idx + 1} of ${days.length} · ${days[idx].on ? `ON day: have ${L.what} as usual.` : `OFF day: skip ${L.what} today.`}</b><br><span class="muted">${read.has(today) ? "Today's reading is in. ✓" : "Take one reading today, around the same time as other days."}</span></div>` : over ? `<p><b>Test finished.</b></p>` : ""}
+    <div class="lab-days">${days.map((d, i) => `<span class="${d.on ? "on" : ""} ${d.key === today ? "today" : ""} ${read.has(d.key) ? "done" : ""}">D${i + 1}<br>${d.on ? "ON" : "OFF"}</span>`).join("")}</div>
+    ${res}<div class="row"><button type="button" class="ghost small" id="lab-test-stop">${over ? "Start a new test" : "Stop the test"}</button></div>`;
+}
+$("lab-test-body")?.addEventListener("click", async (e) => {
+  if (e.target.id === "lab-test-start") {
+    const n = Number($("lab-test-len").value) || 8, plan = [];
+    for (let i = 0; i < n / 2; i++) plan.push(...(crypto.getRandomValues(new Uint8Array(1))[0] & 1 ? [true, false] : [false, true]));
+    const s = new Date(); s.setHours(0, 0, 0, 0);
+    checkins._test = { kind: $("lab-test-kind").value, start: s.getTime(), plan };
+    await saveCheckins(); renderLabTest(); status("Test started. Check here each day for ON or OFF.");
+  } else if (e.target.id === "lab-test-stop") { delete checkins._test; await saveCheckins(); renderLabTest(); }
+});
+
 // ---------- think-first writing ----------
 // Watches how a piece is written (typed vs pasted, rewrites, leaving the page)
 // and never stores what is written. The draft itself stays in this browser,
@@ -1227,6 +1466,7 @@ setInterval(pullSensor, 15000);
 // ---------- lock / unlock ----------
 function renderLocked() {
   stopCoach(false); if ($("checkin")) show("checkin", false);
+  labPick = null; clearInterval(labTimer); if ($("lab-next")) { show("lab-next", false); show("lab-when", false); $("lab-results").innerHTML = ""; $("lab-recent").innerHTML = ""; }
   if ($("w-pad")) { wOn = false; wResult = null; $("w-text").value = ""; Object.assign(W, { typed: 0, pasted: 0, pastes: 0, biggestPaste: 0, revisions: 0, leaves: 0, leavesEarly: 0, startAt: null, lastAt: null, active: 0, pasteAfterLeave: 0, leftAt: null }); show("w-pad", false); show("w-done", false); show("w-intro", true); }
   const wasLive = live; live = null;
   if (wasLive) { clearInterval(wasLive.timer); listen(wasLive.ta, wasLive.rec, false); wasLive.ta.value = ""; show("live-pad", false); }
