@@ -710,3 +710,7 @@ tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
 .check input { width: 20px; height: 20px; }
 @media (max-width: 400px) { .words { grid-template-columns: repeat(2, 1fr); } }
 .check { min-height: 44px; }
+
+.nowords { margin-top: 14px; padding: 14px; border: 1px solid var(--line-strong); background: rgb(3 4 5 / 0.5); display: grid; gap: 10px; font-size: var(--step--1); color: var(--muted); }
+.nowords b { color: var(--ink); }
+.nowords button { justify-self: start; }

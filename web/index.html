@@ -56,10 +56,11 @@
           <form id="f-recover" class="wrap" hidden>
             <p class="hint" id="recover-intro">Type the 12 recovery words you saved when you made your vault, in order. Then pick a new password.</p>
             <label>Recovery words<textarea id="rec-words" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="word1 word2 word3 …"></textarea></label>
-            <label>New password (at least 10 characters)<input id="rec-pw" type="password" minlength="10" autocomplete="new-password" required></label>
-            <label>Repeat new password<input id="rec-pw2" type="password" minlength="10" autocomplete="new-password" required></label>
+            <label>New password (at least 10 characters)<input id="rec-pw" type="password" autocomplete="new-password"></label>
+            <label>Repeat new password<input id="rec-pw2" type="password" autocomplete="new-password"></label>
             <div class="row"><button class="primary big" type="submit">Restore my vault</button><button type="button" class="textlink" id="rec-back">Back</button></div>
-            <p class="hint">No recovery words? <button type="button" class="textlink" id="start-over">Start a new vault instead</button></p>
+            <p class="hint" id="rec-msg" aria-live="polite"></p>
+            <div class="nowords"><b>Don't have 12 words?</b> Vaults made before today have none. <button type="button" class="ghost" id="start-over">Start a new vault</button></div>
           </form>
           <div id="f-startover" class="wrap" hidden>
             <p><b>Start a new vault?</b></p>

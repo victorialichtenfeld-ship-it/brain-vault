@@ -2055,8 +2055,8 @@ $("words-go")?.addEventListener("click", async () => {
   const w = pendingWallet; pendingWallet = null; $("words-list").innerHTML = "";
   try { await start(new ethers.Wallet(w.privateKey)); } catch (err) { $("unlock-msg").className = "hint err"; $("unlock-msg").textContent = errText(err); }
 });
-$("forgot")?.addEventListener("click", () => { $("recover-intro").textContent = "Type the 12 recovery words you saved when you made your vault, in order. Then pick a new password."; lockForms("f-recover"); $("locked-title").textContent = "Forgot your password"; $("rec-words").focus(); });
-$("have-vault")?.addEventListener("click", () => { $("recover-intro").textContent = "Moving to a new phone or browser? Type your 12 recovery words to bring your vault here, then pick a password for this device."; lockForms("f-recover"); $("locked-title").textContent = "Restore your vault"; $("rec-words").focus(); });
+$("forgot")?.addEventListener("click", () => { $("rec-msg").textContent = ""; $("recover-intro").textContent = "Type the 12 recovery words you saved when you made your vault, in order. Then pick a new password."; lockForms("f-recover"); $("locked-title").textContent = "Forgot your password"; $("rec-words").focus(); });
+$("have-vault")?.addEventListener("click", () => { $("rec-msg").textContent = ""; $("recover-intro").textContent = "Moving to a new phone or browser? Type your 12 recovery words to bring your vault here, then pick a password for this device."; lockForms("f-recover"); $("locked-title").textContent = "Restore your vault"; $("rec-words").focus(); });
 $("rec-back")?.addEventListener("click", () => renderLocked());
 $("start-over")?.addEventListener("click", () => { lockForms("f-startover"); $("locked-title").textContent = "Start over"; });
 $("so-no")?.addEventListener("click", () => renderLocked());
@@ -2068,14 +2068,16 @@ $("so-yes")?.addEventListener("click", () => {
 });
 $("f-recover")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const m = $("unlock-msg"), fail = (t) => { m.className = "hint err"; m.textContent = t; };
+  const m = $("rec-msg"), fail = (t) => { m.className = "hint err"; m.textContent = t; };
+  if (!$("rec-words").value.trim()) return fail("Type your 12 recovery words first. Don't have them? Tap \"Start a new vault\" below.");
   const phrase = $("rec-words").value.toLowerCase().replace(/[^a-z\s]/g, " ").trim().split(/\s+/).join(" ");
   const pw = $("rec-pw").value;
-  if (pw !== $("rec-pw2").value) return fail("The two passwords do not match.");
   const n = phrase ? phrase.split(" ").length : 0;
   if (n !== 12 && n !== 24) return fail(`That's ${n} word${n === 1 ? "" : "s"}. You need all 12, in order.`);
   let w;
   try { w = ethers.Wallet.fromPhrase(phrase); } catch { return fail("Those words don't work. Check the spelling and the order."); }
+  if (pw.length < 10) return fail("The words are right. Now pick a new password, at least 10 characters.");
+  if (pw !== $("rec-pw2").value) return fail("The two new passwords do not match.");
   try {
     const json = await w.encrypt(pw, (p) => { m.className = "hint"; m.textContent = `Locking with your new password… ${Math.round(p * 100)}%`; });
     const old = readKeystore();
