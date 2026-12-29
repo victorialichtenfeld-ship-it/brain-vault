@@ -540,6 +540,7 @@ async function loadTrend() {
   renderNow();
   renderWeather();
   renderCheckup(rows);
+  renderStudy();
   if ($("wr-open")) $("wr-open").hidden = trendPts.length < 3;
   renderAccuracy(rows);
   renderHabit();
@@ -1339,6 +1340,217 @@ $("hr-check-go")?.addEventListener("click", async () => {
   const good = Math.abs(diff) <= 5;
   $("hr-check-msg").innerHTML = `${good ? "✅" : "⚠️"} Camera <b>${h.bpm}</b> vs your count <b>${count}</b> bpm: ${good ? "a match." : `off by ${Math.abs(diff)}. Try again with the flash fully covered and your hand resting still.`} <span class="muted">${esc(hrCheckSummary())}</span>`;
 });
+// ----- Study mode: catches lucky guesses -----
+// Multiple-choice quizzes. A right answer given with hesitation counts as a
+// lucky guess and comes back sooner. Hesitation, compared with your own normal:
+//  - a long pause before answering (mouse-tracking and response-time research:
+//    Freeman & Ambady 2010; Yamauchi et al. 2019);
+//  - the pointer drifting into another answer, or a curved path to the one
+//    chosen (path curvature peaks at moderate uncertainty, AMCIS 2015).
+// It only nudges the schedule; it never grades you.
+const ST_BOX_DAYS = [0, 1, 3, 7, 16, 35]; // Leitner boxes
+const ST_SESSION = 20, ST_NORM_MIN = 8;
+const ST_SAMPLE = { name: "World capitals (sample)", cards: [["Capital of Australia", "Canberra"], ["Capital of Canada", "Ottawa"], ["Capital of Brazil", "Brasília"], ["Capital of Turkey", "Ankara"], ["Capital of Switzerland", "Bern"], ["Capital of Nigeria", "Abuja"], ["Capital of New Zealand", "Wellington"], ["Capital of Morocco", "Rabat"], ["Capital of Vietnam", "Hanoi"], ["Capital of Pakistan", "Islamabad"], ["Capital of Kazakhstan", "Astana"], ["Capital of Myanmar", "Naypyidaw"]] };
+const stId = () => Math.random().toString(36).slice(2, 10);
+const stData = () => (checkins._study ||= { decks: [], log: [] });
+let ST = null, stEditing = null;
+
+function stParse(text) {
+  const cards = [];
+  for (const line of String(text).split("\n")) {
+    const i = line.search(/\s*(=|\t|\s-\s|\|)\s*/);
+    if (i < 0) continue;
+    const m = line.slice(i).match(/^\s*(=|\t|\s-\s|\|)\s*/);
+    const q = line.slice(0, i).trim().slice(0, 200), a = line.slice(i + m[0].length).trim().slice(0, 120);
+    if (q && a) cards.push([q, a]);
+  }
+  return cards;
+}
+function stNorms() {
+  // Your own normal, from your last 60 right answers.
+  const ok = stData().log.filter((l) => l.ok).slice(-60);
+  const lr = ok.map((l) => Math.log(Math.max(200, l.rt - (l.read || 0))));
+  const cv = ok.filter((l) => l.curve != null).map((l) => l.curve);
+  if (lr.length < ST_NORM_MIN) return null;
+  const m = median(lr), mad = median(lr.map((x) => Math.abs(x - m))) * 1.4826;
+  return { m, sd: Math.max(mad, 0.15), curve: cv.length >= ST_NORM_MIN ? median(cv) : null, n: lr.length };
+}
+// Was a right answer hesitant? Returns the reasons (empty = sure).
+function stHesitation(a, norms) {
+  const why = [], rt = Math.max(200, a.rt - (a.read || 0));
+  if (norms) { if (Math.log(rt) > norms.m + 2 * norms.sd) why.push("long pause"); }
+  else if (rt > 9000) why.push("long pause");
+  if (a.visited >= 2) why.push("went to other answers");
+  else if (a.visited === 1 && a.curve != null && a.curve > 0.35) why.push("went to another answer");
+  if (a.curve != null && a.visited === 0 && a.curve > Math.max(0.6, ((norms && norms.curve) || 0.2) + 0.45)) why.push("wobbly mouse path");
+  return why;
+}
+// Does the lucky-guess call hold up? Right answers flagged unsure vs sure:
+// how often was that card right the next time.
+function stAccuracy() {
+  const log = stData().log, next = { sure: [0, 0], lucky: [0, 0] };
+  const byCard = new Map();
+  for (const l of log) { if (!byCard.has(l.c)) byCard.set(l.c, []); byCard.get(l.c).push(l); }
+  for (const ls of byCard.values()) for (let i = 0; i + 1 < ls.length; i++) {
+    if (!ls[i].ok) continue;
+    const g = next[ls[i].sure ? "sure" : "lucky"]; g[0]++; if (ls[i + 1].ok) g[1]++;
+  }
+  return next;
+}
+function stAccText() {
+  const a = stAccuracy();
+  if (a.lucky[0] < 5 || a.sure[0] < 5) return "Check it yourself: after you've studied a few times, this shows whether its lucky-guess calls were right (did you miss those cards more next time?).";
+  const pl = Math.round(100 * a.lucky[1] / a.lucky[0]), ps = Math.round(100 * a.sure[1] / a.sure[0]);
+  return `Is it right? Cards it called lucky guesses: you got ${pl}% right next time (${a.lucky[0]} cards). Cards you were sure of: ${ps}% (${a.sure[0]}). ${pl < ps - 5 ? "So yes, its calls match you." : "No clear difference yet, so trust it less for now."}`;
+}
+function renderStudy() {
+  if (!$("study-panel") || ST) return;
+  const d = stData(), now = Date.now();
+  $("st-decks").innerHTML = d.decks.length ? d.decks.map((k) => {
+    const due = k.cards.filter((c) => (c.due || 0) <= now).length, shaky = k.cards.filter((c) => c.lucky).length;
+    return `<div class="st-deck"><div><b>${esc(k.name)}</b><p class="hint">${k.cards.length} cards · ${due ? `<b>${due} due now</b>` : "nothing due"}${shaky ? ` · ${shaky} lucky guess${shaky === 1 ? "" : "es"} to fix` : ""}</p></div><div class="row"><button type="button" class="primary" data-st-go="${k.id}">Study</button><button type="button" class="ghost" data-st-edit="${k.id}">Edit</button></div></div>`;
+  }).join("") : `<p class="hint">No decks yet. Make one for your next test, or try the sample.</p>`;
+  $("st-sample").hidden = d.decks.some((k) => k.sample);
+  $("st-acc").textContent = d.log.length ? stAccText() : "";
+  for (const f of ["st-edit", "st-quiz", "st-done"]) show(f, false);
+  show("st-home", true);
+}
+function stEdit(deck) {
+  stEditing = deck ? deck.id : null;
+  $("st-name").value = deck ? deck.name : "";
+  $("st-cards").value = deck ? deck.cards.map((c) => `${c.q} = ${c.a}`).join("\n") : "";
+  $("st-edit-msg").textContent = ""; $("st-del").hidden = !deck;
+  show("st-home", false); show("st-edit", true); $("st-name").focus();
+}
+$("st-new")?.addEventListener("click", () => stEdit(null));
+$("st-edit-cancel")?.addEventListener("click", renderStudy);
+$("st-sample")?.addEventListener("click", async () => {
+  stData().decks.push({ id: stId(), name: ST_SAMPLE.name, sample: true, cards: ST_SAMPLE.cards.map(([q, a]) => ({ id: stId(), q, a, box: 0, due: 0 })) });
+  await saveCheckins(); renderStudy();
+});
+$("st-edit")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const cards = stParse($("st-cards").value), name = $("st-name").value.trim() || "My deck", msg = $("st-edit-msg");
+  if (cards.length < 4) { msg.textContent = `Found ${cards.length} card${cards.length === 1 ? "" : "s"}. Write at least 4, one per line, like: Capital of France = Paris`; return; }
+  if (new Set(cards.map((c) => c[1].toLowerCase())).size < 4) { msg.textContent = "Needs at least 4 different answers, so each question can have 4 choices."; return; }
+  if (cards.length > 500) { msg.textContent = "Up to 500 cards per deck."; return; }
+  const d = stData(), old = d.decks.find((k) => k.id === stEditing);
+  const keep = new Map((old ? old.cards : []).map((c) => [c.q, c]));
+  const list = cards.map(([q, a]) => { const c = keep.get(q); return c ? { ...c, a } : { id: stId(), q, a, box: 0, due: 0 }; });
+  if (old) { old.name = name; old.cards = list; delete old.sample; } else d.decks.push({ id: stId(), name, cards: list });
+  await saveCheckins(); renderStudy(); status(`Saved "${name}", ${list.length} cards, encrypted.`);
+});
+$("st-del")?.addEventListener("click", async () => {
+  const d = stData(), k = d.decks.find((x) => x.id === stEditing);
+  if (!k) return;
+  if ($("st-del").dataset.sure !== "1") { $("st-del").dataset.sure = "1"; $("st-del").textContent = "Tap again to delete"; return; }
+  delete $("st-del").dataset.sure; $("st-del").textContent = "Delete deck";
+  const ids = new Set(k.cards.map((c) => c.id));
+  d.decks = d.decks.filter((x) => x !== k); d.log = d.log.filter((l) => !ids.has(l.c));
+  await saveCheckins(); renderStudy();
+});
+$("st-decks")?.addEventListener("click", (e) => {
+  const go = e.target.closest("[data-st-go]"), ed = e.target.closest("[data-st-edit]"), d = stData();
+  if (ed) stEdit(d.decks.find((k) => k.id === ed.dataset.stEdit));
+  if (go) stStart(d.decks.find((k) => k.id === go.dataset.stGo));
+});
+
+function stStart(deck) {
+  if (!deck) return;
+  const now = Date.now();
+  let due = deck.cards.filter((c) => (c.due || 0) <= now);
+  if (!due.length) due = [...deck.cards].sort((a, b) => (a.due || 0) - (b.due || 0)); // nothing due: study the soonest
+  due = due.sort(() => Math.random() - 0.5).sort((a, b) => (a.due || 0) - (b.due || 0)).slice(0, ST_SESSION);
+  ST = { deck, queue: due.map((c) => c.id), res: [], cur: null, again: new Set() };
+  for (const f of ["st-home", "st-edit", "st-done"]) show(f, false);
+  show("st-quiz", true);
+  stShow();
+}
+let stPtr = { x: null, y: null, mouse: false };
+document.addEventListener("pointermove", (e) => {
+  stPtr = { x: e.clientX, y: e.clientY, mouse: e.pointerType === "mouse" };
+  if (ST && ST.cur && !ST.cur.done && e.pointerType === "mouse") ST.cur.path.push([e.clientX, e.clientY]);
+}, { passive: true });
+function stShow() {
+  const id = ST.queue.shift();
+  if (!id) return stFinish();
+  const card = ST.deck.cards.find((c) => c.id === id);
+  if (!card) return stShow();
+  const pool = [...new Set(ST.deck.cards.filter((c) => c.a.toLowerCase() !== card.a.toLowerCase()).map((c) => c.a))].sort(() => Math.random() - 0.5).slice(0, 3);
+  const opts = [card.a, ...pool].sort(() => Math.random() - 0.5);
+  const done = ST.res.length, left = ST.queue.length + 1;
+  $("st-prog").textContent = `${ST.deck.name} · card ${done + 1} of ${done + left}`;
+  $("st-q").textContent = card.q;
+  $("st-opts").innerHTML = opts.map((o, i) => `<button type="button" data-i="${i}"><span class="k">${i + 1}</span>${esc(o)}</button>`).join("");
+  $("st-fb").textContent = ""; $("st-fb").className = "st-fb"; show("st-next", false);
+  ST.cur = { card, opts, t0: performance.now(), start: stPtr.x != null && stPtr.mouse ? [stPtr.x, stPtr.y] : null, path: [], visited: new Set(), done: false,
+    read: Math.min(4000, 30 * (card.q.length + opts.join("").length)) };
+}
+$("st-opts")?.addEventListener("pointerover", (e) => {
+  const b = e.target.closest("[data-i]");
+  if (b && ST && ST.cur && !ST.cur.done && e.pointerType === "mouse") ST.cur.visited.add(Number(b.dataset.i));
+});
+$("st-opts")?.addEventListener("click", (e) => { const b = e.target.closest("[data-i]"); if (b) stAnswer(Number(b.dataset.i), e); });
+document.addEventListener("keydown", (e) => {
+  if (!ST || !ST.cur || $("st-quiz").hidden) return;
+  if (e.target.closest && e.target.closest("input, textarea")) return;
+  if (!ST.cur.done && /^[1-4]$/.test(e.key) && Number(e.key) <= ST.cur.opts.length) { e.preventDefault(); stAnswer(Number(e.key) - 1, null); }
+  else if (ST.cur.done && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); $("st-next").click(); }
+});
+function stCurve(start, end, path) {
+  if (!start || !end) return null;
+  const vx = end[0] - start[0], vy = end[1] - start[1], L = Math.hypot(vx, vy);
+  if (L < 60 || path.length < 4) return null;
+  let max = 0;
+  for (const [x, y] of path) max = Math.max(max, Math.abs(vx * (y - start[1]) - vy * (x - start[0])) / L);
+  return Math.round(1000 * max / L) / 1000;
+}
+async function stAnswer(i, e) {
+  const c = ST.cur;
+  if (!c || c.done) return;
+  c.done = true;
+  const rt = Math.round(performance.now() - c.t0), ok = c.opts[i] === c.card.a;
+  const viaMouse = e && e.pointerType === "mouse" || (e && e.detail > 0 && stPtr.mouse);
+  const end = viaMouse ? [e.clientX, e.clientY] : null;
+  const curve = viaMouse ? stCurve(c.start, end, c.path) : null;
+  c.visited.delete(i);
+  const visited = viaMouse ? c.visited.size : 0;
+  const a = { rt, read: c.read, curve, visited };
+  const why = ok ? stHesitation(a, stNorms()) : [];
+  const sure = ok && !why.length, card = c.card, day = 86400000;
+  if (!ok) { card.box = 0; card.due = Date.now(); card.lucky = false; if (!ST.again.has(card.id)) { ST.again.add(card.id); ST.queue.splice(Math.min(3, ST.queue.length), 0, card.id); } }
+  else if (!sure) { card.box = 1; card.due = Date.now() + day; card.lucky = true; }
+  else { card.box = Math.min(ST_BOX_DAYS.length - 1, (card.box || 0) + 1); card.due = Date.now() + ST_BOX_DAYS[card.box] * day; card.lucky = false; }
+  const d = stData();
+  d.log.push({ at: Date.now(), c: card.id, ok, sure, rt, read: c.read, curve, visited, why });
+  if (d.log.length > 3000) d.log.splice(0, d.log.length - 3000);
+  ST.res.push({ card, ok, sure, why });
+  [...$("st-opts").children].forEach((b, j) => { b.disabled = true; if (c.opts[j] === card.a) b.classList.add("right"); else if (j === i) b.classList.add("wrong"); });
+  const fb = $("st-fb");
+  if (!ok) { fb.className = "st-fb no"; fb.textContent = `Not quite. It's ${card.a}. This one comes back in a few cards.`; }
+  else if (!sure) { fb.className = "st-fb lucky"; fb.textContent = `Right, but it looked like a guess (${why.join(", ")}). It comes back tomorrow instead of later.`; }
+  else { fb.className = "st-fb ok"; fb.textContent = `Right, and you were sure. Next time: ${ST_BOX_DAYS[card.box]} day${ST_BOX_DAYS[card.box] === 1 ? "" : "s"}.`; }
+  show("st-next", true); $("st-next").focus({ preventScroll: true });
+  await saveCheckins();
+}
+$("st-next")?.addEventListener("click", () => { if (ST) stShow(); });
+$("st-stop")?.addEventListener("click", () => { if (ST) stFinish(); });
+function stFinish() {
+  const r = ST ? ST.res : [];
+  const first = new Map();
+  for (const x of r) if (!first.has(x.card.id)) first.set(x.card.id, x);
+  const f = [...first.values()], right = f.filter((x) => x.ok), lucky = right.filter((x) => !x.sure), wrong = f.filter((x) => !x.ok);
+  ST = null;
+  show("st-quiz", false); show("st-done", true);
+  if (!f.length) { renderStudy(); return; }
+  $("st-sum").innerHTML = `<div class="st-stats"><div><b>${f.length}</b>cards</div><div><b>${right.length - lucky.length}</b>right and sure</div><div class="lucky"><b>${lucky.length}</b>lucky guesses</div><div><b>${wrong.length}</b>missed</div></div>`
+    + (lucky.length ? `<p>A normal flashcard app would think you know these ${lucky.length}. You hesitated, so they come back <b>tomorrow</b>:</p><ul>${lucky.map((x) => `<li><b>${esc(x.card.q)}</b> = ${esc(x.card.a)} <span class="muted">(${esc(x.why.join(", "))})</span></li>`).join("")}</ul>` : `<p>No lucky guesses this time.</p>`)
+    + (wrong.length ? `<p class="hint">Missed: ${wrong.map((x) => esc(x.card.q)).join(", ")}. They're due again right away.</p>` : "")
+    + `<p class="hint">${esc(stAccText())}</p>`;
+}
+$("st-back")?.addEventListener("click", renderStudy);
+function stReset() { ST = null; stEditing = null; if ($("study-panel")) { $("st-decks").innerHTML = ""; $("st-sum").innerHTML = ""; $("st-acc").textContent = ""; $("st-opts").innerHTML = ""; for (const f of ["st-edit", "st-quiz", "st-done"]) show(f, false); show("st-home", true); } }
+
 // ----- simple view -----
 const MODE_KEY = "brainvault.view.v1";
 const isFull = () => { try { return localStorage.getItem(MODE_KEY) === "full"; } catch { return false; } };
@@ -1346,7 +1558,7 @@ function applyMode() {
   const full = isFull();
   $("app").classList.toggle("simple", !full);
   $("mode-title").textContent = full ? "All features" : "Simple view";
-  $("mode-text").textContent = full ? "Everything is showing. Switch back to see only your score, a reading, what to do now and your check-up." : "Showing the 4 things that matter most. Brain Weather, Experiments, Think-First writing, your trend and more are one tap away.";
+  $("mode-text").textContent = full ? "Everything is showing. Switch back to see only your score, a reading, what to do now, your check-up and study mode." : "Showing the 5 things that matter most. Brain Weather, Experiments, Think-First writing, your trend and more are one tap away.";
   $("mode-toggle").textContent = full ? "Back to simple view" : "Show all features";
 }
 $("mode-toggle")?.addEventListener("click", () => {
@@ -2200,6 +2412,7 @@ function renderLocked() {
   hrStop(); eegStop(); stopPvt(); wrClose(); if ($("wr-open")) $("wr-open").hidden = true; if ($("wx-strip")) { $("wx-strip").innerHTML = ""; $("wx-head").innerHTML = ""; $("wx-plan").innerHTML = ""; $("wx-acc").textContent = ""; } if ($("now-rec")) { $("now-rec").innerHTML = ""; show("now-split", false); $("hr-last").textContent = ""; $("eeg-last").textContent = ""; }
   labPick = null; clearInterval(labTimer); if ($("lab-next")) { show("lab-next", false); show("lab-when", false); $("lab-results").innerHTML = ""; $("lab-recent").innerHTML = ""; }
   if ($("hr-check")) { show("hr-check", false); $("hr-check-msg").textContent = ""; }
+  stReset();
   hcLast = null; if ($("hc-list")) { $("hc-list").innerHTML = ""; $("hc-head").innerHTML = ""; $("hc-foot").textContent = ""; }
   if ($("w-pad")) { wOn = false; wResult = null; $("w-text").value = ""; Object.assign(W, { typed: 0, pasted: 0, pastes: 0, biggestPaste: 0, revisions: 0, leaves: 0, leavesEarly: 0, startAt: null, lastAt: null, active: 0, pasteAfterLeave: 0, leftAt: null }); show("w-pad", false); show("w-done", false); show("w-intro", true); }
   const wasLive = live; live = null;

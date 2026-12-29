@@ -192,6 +192,34 @@
         <p class="hint" id="hc-foot"></p>
       </section>
 
+      <section class="panel study" id="study-panel">
+        <header><h2>Study mode</h2><span class="note">catches lucky guesses</span></header>
+        <p class="hint">Quiz yourself. When you get one <b>right but hesitate</b> (a long pause, a wobbly mouse, drifting to another answer), it counts as a <b>lucky guess</b> and comes back sooner. Normal flashcards only know right or wrong.</p>
+        <div id="st-home">
+          <div class="st-decks" id="st-decks"></div>
+          <div class="row"><button type="button" class="primary" id="st-new">Make a deck</button><button type="button" id="st-sample">Try a sample deck</button></div>
+          <p class="hint" id="st-acc"></p>
+        </div>
+        <form id="st-edit" hidden>
+          <label>Deck name <input id="st-name" maxlength="60" placeholder="Biology test"></label>
+          <label>Cards, one per line: question = answer (at least 4)<textarea id="st-cards" rows="8" placeholder="Capital of France = Paris&#10;7 x 8 = 56&#10;Powerhouse of the cell = mitochondria&#10;H2O = water"></textarea></label>
+          <div class="row"><button type="submit" class="primary">Save deck</button><button type="button" id="st-edit-cancel">Cancel</button><button type="button" class="ghost" id="st-del" hidden>Delete deck</button></div>
+          <p class="hint" id="st-edit-msg"></p>
+        </form>
+        <div id="st-quiz" hidden>
+          <div class="st-top"><span class="note" id="st-prog"></span><button type="button" class="ghost" id="st-stop">Stop</button></div>
+          <div class="st-q" id="st-q"></div>
+          <div class="st-opts" id="st-opts"></div>
+          <p class="st-fb" id="st-fb" aria-live="polite"></p>
+          <div class="row"><button type="button" class="primary" id="st-next" hidden>Next</button></div>
+          <p class="hint">Tip: use the mouse or tap. Keys 1 to 4 work too.</p>
+        </div>
+        <div id="st-done" hidden>
+          <div class="st-sum" id="st-sum"></div>
+          <div class="row"><button type="button" class="primary" id="st-back">Done</button></div>
+        </div>
+      </section>
+
       <div class="wrapped" id="wrapped" hidden role="dialog" aria-label="Brain Wrapped">
         <div class="wr-bars" id="wr-bars"></div>
         <button type="button" class="wr-x" id="wr-close" aria-label="Close">×</button>
@@ -342,7 +370,7 @@
 
 
       <section class="mode-bar" id="mode-bar">
-        <div><b id="mode-title">Simple view</b><p class="hint" id="mode-text">Showing the 4 things that matter most. Brain Weather, Experiments, Think-First writing, your trend and more are one tap away.</p></div>
+        <div><b id="mode-title">Simple view</b><p class="hint" id="mode-text">Showing the 5 things that matter most. Brain Weather, Experiments, Think-First writing, your trend and more are one tap away.</p></div>
         <button type="button" class="ghost" id="mode-toggle">Show all features</button>
       </section>
 

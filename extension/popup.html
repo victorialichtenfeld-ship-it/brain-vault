@@ -9,10 +9,17 @@
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
   button, a.btn { font: 500 11px/1 ui-monospace, Menlo, monospace; letter-spacing: 0.08em; text-transform: uppercase; padding: 8px 10px; border: 1px solid #2c3745; background: transparent; color: inherit; cursor: pointer; text-decoration: none; }
   button:hover, a.btn:hover { border-color: #8792a2; }
+  h2 { font: 600 11px/1 ui-monospace, Menlo, monospace; letter-spacing: 0.14em; text-transform: uppercase; margin: 18px 0 8px; padding-top: 14px; border-top: 1px solid #1d2530; }
+  .seg button[aria-pressed="true"] { background: #ecebe6; border-color: #ecebe6; color: #0b0b0c; }
   a.btn.primary { background: #ecebe6; border-color: #ecebe6; color: #0b0b0c; }
 </style>
 <h1><img src="icons/icon32.png" alt="">Brain Data Vault</h1>
 <p id="state"></p>
 <p>Records only the timing of your keys and mouse. Never the letters, never the page, never password fields.</p>
 <div class="row"><a class="btn primary" href="https://victorialichtenfeld-ship-it.github.io/brain-vault/" target="_blank" rel="noopener">Open my vault</a><button id="toggle"></button><button id="clear">Delete waiting</button></div>
+<h2>Steady Hands</h2>
+<p id="steady-state"></p>
+<div class="row seg" role="group" aria-label="Steady Hands"><button data-mode="auto">Auto</button><button data-mode="on">Always on</button><button data-mode="off">Off</button></div>
+<p style="margin-top:10px">Helping means: pages a bit bigger, the button under your mouse outlined, accidental double-clicks ignored.</p>
+<script src="steady.js"></script>
 <script src="popup.js"></script>

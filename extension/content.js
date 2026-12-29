@@ -98,4 +98,68 @@
     mouse.x = e.clientX; mouse.y = e.clientY;
   }, true);
   window.addEventListener("pagehide", () => { if (keys >= MIN_KEYS) flush(); sendTally(); });
+
+  // ----- Steady Hands -----
+  // Learns how you normally point and click (positions and timing only, never
+  // what you click). On shaky days, or when you switch it on, it helps: the page
+  // gets a bit bigger, the thing under the mouse is outlined, and accidental
+  // double-clicks on buttons and links are ignored. You choose Auto, On or Off.
+  const Core = globalThis.SteadyCore;
+  if (Core) {
+    const CLICKABLE = "a[href], button, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=option], input[type=submit], input[type=button], input[type=checkbox], input[type=radio], select, summary, label";
+    const TYPING = "input, textarea, [contenteditable=''], [contenteditable=true]";
+    const top = window.top === window;
+    const samples = [];
+    let helping = false, zoomed = false, styleEl = null, miss = null, last = null;
+    const el = (t) => (t instanceof Element ? t : null);
+    window.addEventListener("pointermove", (e) => {
+      if (paused || e.pointerType !== "mouse" || !e.isTrusted) return;
+      samples.push([performance.now(), e.clientX, e.clientY]);
+      if (samples.length > 150) samples.splice(0, samples.length - 150);
+    }, { capture: true, passive: true });
+    window.addEventListener("pointerdown", (e) => {
+      if (paused || e.pointerType !== "mouse" || !e.isTrusted || e.button !== 0) return;
+      const t = performance.now(), x = e.clientX, y = e.clientY, tgt = el(e.target);
+      if (!tgt || tgt.closest(TYPING)) { miss = null; samples.length = 0; return; }
+      const hit = tgt.closest(CLICKABLE);
+      const near = Boolean(hit && miss && t - miss.t < 1500 && Math.hypot(x - miss.x, y - miss.y) < 50);
+      miss = hit ? null : { t, x, y };
+      send({ type: "steady-click", s: Core.clickScore(Core.corrections(samples, x, y, t), near) });
+      samples.length = 0; // each click is judged only on the movement since the last one
+    }, { capture: true, passive: true });
+    // Accidental double-click guard (only while helping).
+    window.addEventListener("click", (e) => {
+      if (!helping || !e.isTrusted) return;
+      const hit = el(e.target) && el(e.target).closest(CLICKABLE);
+      const t = performance.now();
+      if (hit && last && last.el === hit && e.detail >= 2 && t - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        send({ type: "steady-helped" });
+        return;
+      }
+      last = hit ? { el: hit, t, x: e.clientX, y: e.clientY } : null;
+    }, true);
+    const apply = (on) => {
+      if (on === helping) return;
+      helping = on;
+      if (on) {
+        styleEl = document.createElement("style");
+        styleEl.textContent = `:is(${CLICKABLE}):hover { outline: 3px solid #5ab0ff !important; outline-offset: 2px !important; }`;
+        (document.head || document.documentElement).appendChild(styleEl);
+        if (top) { send({ type: "steady-zoom", on: true }); zoomed = true; }
+      } else {
+        if (styleEl) styleEl.remove(); styleEl = null;
+        if (zoomed) { send({ type: "steady-zoom", on: false }); zoomed = false; }
+      }
+    };
+    let st = null, mode = "auto";
+    try {
+      chrome.storage.local.get(["steady", "steadyMode"]).then((v) => { st = v.steady; mode = v.steadyMode || "auto"; apply(Core.helpOn(st, mode)); });
+      chrome.storage.onChanged.addListener((c) => {
+        if (c.steady) st = c.steady.newValue;
+        if (c.steadyMode) mode = c.steadyMode.newValue || "auto";
+        if (c.steady || c.steadyMode) apply(Core.helpOn(st, mode));
+      });
+    } catch { /* extension context gone */ }
+  }
 })();

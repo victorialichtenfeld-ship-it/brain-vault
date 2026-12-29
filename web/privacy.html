@@ -20,7 +20,7 @@
 <div class="wrap doc">
   <a href="./">&larr; Brain Data Vault</a>
   <h1>Privacy</h1>
-  <p>Last updated 22 December 2026. This covers the Brain Data Vault website and the Brain Data Vault Sensor browser extension. Both are a demo running on a public test blockchain.</p>
+  <p>Last updated 29 December 2026. This covers the Brain Data Vault website and the Brain Data Vault Sensor browser extension. Both are a demo running on a public test blockchain.</p>
 
   <h2>What is measured</h2>
   <ul>
@@ -32,6 +32,8 @@
     <li><b>Mood taps and what you did:</b> kept encrypted on this device.</li>
     <li><b>Brain Experiments tags:</b> what you tap (coffee, a drink, a medicine name you type) and when. Kept only in this browser, encrypted with your key, never sent anywhere.</li>
     <li><b>Think-First writing pad:</b> your draft stays in this browser, encrypted. A receipt contains only counts and a fingerprint (SHA-256 hash) of the text, never the text itself.</li>
+    <li><b>Steady Hands (sensor 1.2+):</b> for each mouse click, one number: how many times the pointer corrected itself just before the click, plus whether you had just missed a button next to it. Kept as daily totals in the extension only, for 60 days. Not where you click, not what you click, not the page. It is never sent to the vault or anywhere else.</li>
+    <li><b>Study mode:</b> your cards and, per answer, whether it was right, how long it took and how the mouse moved toward the answers. Kept in this browser, encrypted with your key.</li>
     <li><b>Never:</b> the letters you type, page text, page addresses, form contents or anything typed in password fields.</li>
   </ul>
 

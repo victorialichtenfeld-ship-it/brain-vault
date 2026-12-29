@@ -2,6 +2,7 @@
 // Holds recordings until the vault page collects and encrypts them. A recording
 // is timing numbers only: no letters, no page addresses.
 "use strict";
+importScripts("steady.js");
 const VAULT_PAGES = ["http://127.0.0.1:5180/", "http://localhost:5180/", "https://victorialichtenfeld-ship-it.github.io/brain-vault/"];
 const MAX_WAITING = 200; // oldest recordings are dropped beyond this
 const BATCH = 10;        // recordings handed to the vault page per request
@@ -37,6 +38,38 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       for (const k of Object.keys(tallies).sort().slice(0, -60)) delete tallies[k];
       await chrome.storage.local.set({ tallies });
     });
+    return;
+  }
+  if (msg.type === "steady-click") {
+    // Steady Hands: one number per click (how much the pointer corrected itself).
+    inOrder(async () => {
+      const { steady, paused = false } = await chrome.storage.local.get(["steady", "paused"]);
+      if (paused) return;
+      const s = Math.max(0, Math.min(15, Number(msg.s) || 0));
+      await chrome.storage.local.set({ steady: SteadyCore.addClick(steady, s, Date.now()) });
+    });
+    return;
+  }
+  if (msg.type === "steady-helped") {
+    inOrder(async () => {
+      const { steady } = await chrome.storage.local.get("steady");
+      const st = Object.assign(SteadyCore.fresh(), steady || {}), k = SteadyCore.day(Date.now());
+      st.helped = st.helped || {}; st.helped[k] = (st.helped[k] || 0) + 1;
+      for (const key of Object.keys(st.helped).sort().slice(0, -60)) delete st.helped[key];
+      await chrome.storage.local.set({ steady: st });
+    });
+    return;
+  }
+  if (msg.type === "steady-zoom") {
+    // A bit bigger on shaky days, in this tab only, and only if you have not zoomed it yourself.
+    const tab = sender.tab.id;
+    (async () => {
+      try {
+        const z = await chrome.tabs.getZoom(tab);
+        if (msg.on && Math.abs(z - 1) < 0.01) { await chrome.tabs.setZoomSettings(tab, { mode: "automatic", scope: "per-tab" }); await chrome.tabs.setZoom(tab, 1.15); }
+        else if (!msg.on && Math.abs(z - 1.15) < 0.01) await chrome.tabs.setZoom(tab, 1);
+      } catch { /* tab closed or zoom not allowed on this page */ }
+    })();
     return;
   }
   if (!fromVault(sender)) return;
