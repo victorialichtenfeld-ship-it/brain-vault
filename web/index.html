@@ -48,6 +48,7 @@
         <h1 class="hero-title">Your keyboard<br>is a <span class="glow">brain scanner.</span></h1>
         <p class="lede">The rhythm of your typing gives away your focus, fatigue and stress. Brain Data Vault reads it, encrypts it in your browser, and lets only the apps you choose see it.</p>
         <div class="panel hero-card">
+          <p class="st-locked-note" id="st-locked-note" hidden></p>
           <h2 id="locked-title">Unlock your vault</h2>
           <form id="f-unlock" class="wrap" hidden>
             <label>Vault password<input id="unlock-pw" type="password" autocomplete="current-password" required></label>
@@ -196,6 +197,16 @@
         <header><h2>Study mode</h2><span class="note">catches lucky guesses</span></header>
         <p class="hint">Quiz yourself. When you get one <b>right but hesitate</b> (a long pause, a wobbly mouse, drifting to another answer), it counts as a <b>lucky guess</b> and comes back sooner. Normal flashcards only know right or wrong.</p>
         <div id="st-home">
+          <div class="st-in" id="st-in" hidden>
+            <p id="st-in-text"></p>
+            <div class="row"><button type="button" class="primary" id="st-in-add">Add this deck</button><button type="button" class="ghost" id="st-in-no">No thanks</button></div>
+          </div>
+          <div class="st-share" id="st-share" hidden>
+            <p id="st-share-text"></p>
+            <input id="st-share-url" readonly aria-label="Share link">
+            <div class="row"><button type="button" class="primary" id="st-share-copy">Copy link</button><button type="button" id="st-share-native" hidden>Share…</button><button type="button" class="ghost" id="st-share-close">Close</button></div>
+            <p class="hint" id="st-share-msg"></p>
+          </div>
           <div class="st-decks" id="st-decks"></div>
           <div class="row"><button type="button" class="primary" id="st-new">Make a deck</button><button type="button" id="st-sample">Try a sample deck</button></div>
           <p class="hint" id="st-acc"></p>

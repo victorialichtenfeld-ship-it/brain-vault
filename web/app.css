@@ -781,3 +781,7 @@ tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
 .st-stats b { display: block; font-size: var(--step-1, 1.25rem); }
 .st-stats .lucky b { color: var(--warn); }
 .st-sum ul { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+.st-in, .st-share { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--good); }
+.st-in p, .st-share p { margin: 0; }
+.st-share input { min-width: 0; font-family: var(--font-data); font-size: var(--step--1); }
+.st-locked-note { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--good); font-size: var(--step--1); }

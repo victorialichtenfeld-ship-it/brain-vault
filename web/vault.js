@@ -1408,12 +1408,13 @@ function renderStudy() {
   const d = stData(), now = Date.now();
   $("st-decks").innerHTML = d.decks.length ? d.decks.map((k) => {
     const due = k.cards.filter((c) => (c.due || 0) <= now).length, shaky = k.cards.filter((c) => c.lucky).length;
-    return `<div class="st-deck"><div><b>${esc(k.name)}</b><p class="hint">${k.cards.length} cards · ${due ? `<b>${due} due now</b>` : "nothing due"}${shaky ? ` · ${shaky} lucky guess${shaky === 1 ? "" : "es"} to fix` : ""}</p></div><div class="row"><button type="button" class="primary" data-st-go="${k.id}">Study</button><button type="button" class="ghost" data-st-edit="${k.id}">Edit</button></div></div>`;
+    return `<div class="st-deck"><div><b>${esc(k.name)}</b><p class="hint">${k.cards.length} cards · ${due ? `<b>${due} due now</b>` : "nothing due"}${shaky ? ` · ${shaky} lucky guess${shaky === 1 ? "" : "es"} to fix` : ""}</p></div><div class="row"><button type="button" class="primary" data-st-go="${k.id}">Study</button><button type="button" class="ghost" data-st-share="${k.id}">Share</button><button type="button" class="ghost" data-st-edit="${k.id}">Edit</button></div></div>`;
   }).join("") : `<p class="hint">No decks yet. Make one for your next test, or try the sample.</p>`;
   $("st-sample").hidden = d.decks.some((k) => k.sample);
   $("st-acc").textContent = d.log.length ? stAccText() : "";
   for (const f of ["st-edit", "st-quiz", "st-done"]) show(f, false);
   show("st-home", true);
+  stInRender();
 }
 function stEdit(deck) {
   stEditing = deck ? deck.id : null;
@@ -1450,7 +1451,8 @@ $("st-del")?.addEventListener("click", async () => {
   await saveCheckins(); renderStudy();
 });
 $("st-decks")?.addEventListener("click", (e) => {
-  const go = e.target.closest("[data-st-go]"), ed = e.target.closest("[data-st-edit]"), d = stData();
+  const go = e.target.closest("[data-st-go]"), ed = e.target.closest("[data-st-edit]"), sh = e.target.closest("[data-st-share]"), d = stData();
+  if (sh) stShare(d.decks.find((k) => k.id === sh.dataset.stShare));
   if (ed) stEdit(d.decks.find((k) => k.id === ed.dataset.stEdit));
   if (go) stStart(d.decks.find((k) => k.id === go.dataset.stGo));
 });
@@ -1549,7 +1551,90 @@ function stFinish() {
     + `<p class="hint">${esc(stAccText())}</p>`;
 }
 $("st-back")?.addEventListener("click", renderStudy);
-function stReset() { ST = null; stEditing = null; if ($("study-panel")) { $("st-decks").innerHTML = ""; $("st-sum").innerHTML = ""; $("st-acc").textContent = ""; $("st-opts").innerHTML = ""; for (const f of ["st-edit", "st-quiz", "st-done"]) show(f, false); show("st-home", true); } }
+function stReset() { ST = null; stEditing = null; if ($("study-panel")) { $("st-decks").innerHTML = ""; $("st-sum").innerHTML = ""; $("st-acc").textContent = ""; $("st-opts").innerHTML = ""; for (const f of ["st-edit", "st-quiz", "st-done", "st-share", "st-in"]) show(f, false); show("st-home", true); } stInNote(); }
+
+// ----- Share a deck by link -----
+// The deck (questions and answers only, never your progress) is compressed
+// into the part of the link after "#". Browsers never send that part to any
+// server, so the deck goes straight from your link to your friend's browser.
+const ST_IN_KEY = "brainvault.incoming.v1";
+const b64url = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+const unb64url = (s) => { const b = atob(s.replace(/-/g, "+").replace(/_/g, "/")); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+async function stPack(deck) {
+  const json = JSON.stringify({ v: 1, n: deck.name.replace(/ \(sample\)$/, ""), c: deck.cards.map((c) => [c.q, c.a]) });
+  const z = new Uint8Array(await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
+  return `${location.origin}${location.pathname}#deck=${b64url(z)}`;
+}
+async function stUnpack(data) {
+  if (!data || data.length > 60000) throw new Error("too long");
+  const out = new Blob([unb64url(data)]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+  const parts = []; let size = 0;
+  for (;;) { const { done, value } = await out.read(); if (done) break; size += value.length; if (size > 300000) throw new Error("too big"); parts.push(value); }
+  const o = JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()));
+  const cards = (Array.isArray(o.c) ? o.c : []).filter((c) => Array.isArray(c) && typeof c[0] === "string" && typeof c[1] === "string")
+    .map(([q, a]) => [q.trim().slice(0, 200), a.trim().slice(0, 120)]).filter(([q, a]) => q && a).slice(0, 500);
+  if (cards.length < 4 || new Set(cards.map((c) => c[1].toLowerCase())).size < 4) throw new Error("not enough cards");
+  return { name: String(o.n || "Shared deck").trim().slice(0, 60) || "Shared deck", cards };
+}
+let stIncoming = null;
+try { stIncoming = JSON.parse(sessionStorage.getItem(ST_IN_KEY) || "null"); } catch { stIncoming = null; }
+function stInNote() {
+  const n = $("st-locked-note"); if (!n) return;
+  n.hidden = !stIncoming;
+  if (stIncoming) n.innerHTML = `📚 Someone shared a study deck with you: <b>${esc(stIncoming.name)}</b> (${stIncoming.cards.length} cards). Unlock or create your vault and it will be waiting in Study mode.`;
+}
+const stInClear = () => { stIncoming = null; try { sessionStorage.removeItem(ST_IN_KEY); } catch { /* blocked */ } stInNote(); };
+async function stReadHash() {
+  const m = location.hash.match(/^#deck=([A-Za-z0-9_-]+)$/);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search); // keep the address clean
+  try {
+    stIncoming = await stUnpack(m[1]);
+    try { sessionStorage.setItem(ST_IN_KEY, JSON.stringify(stIncoming)); } catch { /* blocked */ }
+  } catch { stIncoming = { bad: true }; }
+  if (stIncoming.bad) { stIncoming = null; status("That deck link is broken or cut off. Ask for the link again.", true); try { $("unlock-msg").textContent = "That study deck link is broken or cut off. Ask for the link again."; } catch { /* no page */ } return; }
+  if (/study deck link is broken/.test($("unlock-msg").textContent)) $("unlock-msg").textContent = "";
+  stInNote();
+  if (S.dataKey) { renderStudy(); }
+}
+window.addEventListener("hashchange", stReadHash);
+stReadHash();
+let stInShown = false;
+function stInRender() {
+  if (!$("st-in")) return;
+  show("st-in", !!stIncoming);
+  if (!stIncoming) return;
+  $("st-in-text").innerHTML = `📚 Shared with you: <b>${esc(stIncoming.name)}</b>, ${stIncoming.cards.length} cards. Only the questions and answers came with the link. Your answers and lucky guesses stay private.`;
+  if (!stInShown) { stInShown = true; setTimeout(() => $("st-in").scrollIntoView({ block: "center", behavior: "smooth" }), 300); }
+}
+$("st-in-no")?.addEventListener("click", () => { stInClear(); show("st-in", false); });
+$("st-in-add")?.addEventListener("click", async () => {
+  if (!stIncoming || !S.dataKey) return;
+  const d = stData(), key = (cs) => cs.map(([q, a]) => q + "\u0000" + a).sort().join("\u0001");
+  const same = d.decks.find((k) => key(k.cards.map((c) => [c.q, c.a])) === key(stIncoming.cards));
+  if (same) { stInClear(); renderStudy(); status(`You already have this deck: "${same.name}".`); return; }
+  let name = stIncoming.name;
+  if (d.decks.some((k) => k.name === name)) name = `${name} (shared)`.slice(0, 60);
+  d.decks.push({ id: stId(), name, cards: stIncoming.cards.map(([q, a]) => ({ id: stId(), q, a, box: 0, due: 0 })) });
+  stInClear(); await saveCheckins(); renderStudy(); status(`Added "${name}". Tap Study to start.`);
+});
+let stShareDeck = null;
+async function stShare(deck) {
+  stShareDeck = deck;
+  const url = await stPack(deck);
+  $("st-share-url").value = url;
+  $("st-share-text").innerHTML = `Send this link to a friend. They get <b>${esc(deck.name)}</b> (${deck.cards.length} cards), not your answers or progress.`;
+  $("st-share-msg").textContent = url.length > 8000 ? "This is a very long link. Some chat apps cut long links, so if it doesn't work, split the deck." : "";
+  $("st-share-native").hidden = !navigator.share;
+  show("st-share", true); $("st-share").scrollIntoView({ block: "nearest" });
+}
+$("st-share-copy")?.addEventListener("click", async () => {
+  const u = $("st-share-url");
+  try { await navigator.clipboard.writeText(u.value); $("st-share-msg").textContent = "Copied. Paste it in a text or chat."; }
+  catch { u.select(); $("st-share-msg").textContent = "Selected. Press Ctrl+C (or ⌘C) to copy."; }
+});
+$("st-share-native")?.addEventListener("click", () => { navigator.share({ title: `Study deck: ${stShareDeck ? stShareDeck.name : ""}`, text: "Study this with me in Brain Data Vault. It catches lucky guesses.", url: $("st-share-url").value }).catch(() => {}); });
+$("st-share-close")?.addEventListener("click", () => show("st-share", false));
 
 // ----- simple view -----
 const MODE_KEY = "brainvault.view.v1";
