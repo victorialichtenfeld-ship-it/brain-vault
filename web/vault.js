@@ -1857,7 +1857,7 @@ function renderCheckup(rows) {
 function hcReportHtml(a) {
   const d = new Date(a.now * 1000), when = d.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
   const [, title, text] = HC_HEAD[a.level];
-  const row = (r) => `<tr><td><b>${esc(r.m.name)}</b><br><span class="sm">${esc(r.m.what)}</span></td><td>${r.base != null ? esc(r.m.fmt(r.base)) : "–"}</td><td>${r.now != null ? esc(r.m.fmt(r.now)) : "–"}</td><td>${r.d != null ? (r.d > 0 ? "+" : "") + r.d.toFixed(1) : "–"}</td><td>${esc(r.state === "learning" || r.state === "need-recent" ? "not enough data" : r.state)}</td><td>${r.nBase} / ${r.nRecent}</td></tr><tr class="ch"><td colspan="6">${hcChart(r, 640, 80)}</td></tr>`;
+  const row = (r) => `<tr><td><b>${esc(r.m.name)}</b><br><span class="sm">${esc(r.m.what)}</span></td><td>${r.base != null ? esc(r.m.fmt(r.base)) : "–"}</td><td>${r.now != null ? esc(r.m.fmt(r.now)) : "–"}</td><td>${r.d != null ? (r.d > 0 ? "+" : "") + r.d.toFixed(1) : "–"}</td><td>${esc(r.state === "learning" || r.state === "need-recent" ? "not enough data" : r.state === "worse" ? "changed" : r.state)}</td><td>${r.nBase} / ${r.nRecent}</td></tr><tr class="ch"><td colspan="6">${hcChart(r, 640, 80)}</td></tr>`;
   return `<h1>Brain check-up report</h1>
 <p class="sm">Made ${esc(when)} by Brain Data Vault, from the owner's own typing, reaction tests and camera heart readings. The owner chose to share it.</p>
 <div class="box"><b>${esc(title)}.</b> ${esc(text)}</div>
