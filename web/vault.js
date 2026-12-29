@@ -191,6 +191,7 @@ function features(d) {
     gap,                                                      // ms between key presses (median)
     rhythm: mean ? std(f) / mean : 0,                         // unevenness of those gaps
     hold: median(d.dwell),                                    // ms a key stays down (median)
+    holdVar: holdSpread(d.dwell),                             // how uneven those holds are (neuroQWERTY)
     errors: d.keys ? d.backspaces / d.keys : 0,               // share of keys that were Backspace
     pauses: d.keys ? (d.flight.filter((x) => x > 1000).length / d.keys) * 100 : 0, // per 100 keys
     speed: d.durationMs ? Math.round(d.keys / (d.durationMs / 60000)) : 0,
@@ -198,6 +199,15 @@ function features(d) {
   };
 }
 const pct = (x) => Math.round(Math.max(0, Math.min(100, x)));
+// Spread of key hold times (interquartile range over median). Giancardo et al.
+// 2016 found the shape of the hold-time spread, not the average, separated
+// early Parkinson's from controls during everyday typing.
+function holdSpread(dw) {
+  const a = (dw || []).filter((x) => x > 0 && x < 1500).sort((p, q) => p - q);
+  if (a.length < 20) return 0;
+  const q = (f) => a[Math.min(a.length - 1, Math.floor(f * (a.length - 1)))], m = q(0.5);
+  return m ? (q(0.75) - q(0.25)) / m : 0;
+}
 // Rough 0-100 estimates using the same rules for everyone. Used until the vault
 // has learned your normal. Heuristics, not a medical reading.
 const score = (d) => scoreX(features(d));
@@ -232,7 +242,7 @@ function baseOf(rows) {
 const baseline = async (exceptId) => baseOf((await featureRows()).filter((r) => r.id !== exceptId));
 // Smallest spread to assume, so a few near-identical recordings cannot turn a
 // tiny change into a huge score.
-const SPREAD_FLOOR = { gap: 15, rhythm: 0.08, hold: 10, errors: 0.02, pauses: 1, speed: 25, jitter: 1.5 };
+const SPREAD_FLOOR = { holdVar: 0.05, gap: 15, rhythm: 0.08, hold: 10, errors: 0.02, pauses: 1, speed: 25, jitter: 1.5 };
 // Scores against your normal: 50 means "as usual for you", each 15 points is one
 // typical swing of yours.
 const personalScore = (d, base) => scoreVsNormal(features(d), base);
@@ -529,6 +539,7 @@ async function loadTrend() {
   renderLab();
   renderNow();
   renderWeather();
+  renderCheckup(rows);
   if ($("wr-open")) $("wr-open").hidden = trendPts.length < 3;
   renderAccuracy(rows);
   renderHabit();
@@ -1742,6 +1753,143 @@ $("wrapped")?.addEventListener("click", async (e) => {
   status("Card saved. Post it anywhere.");
 });
 
+
+// ---------- brain check-up ----------
+// A slow, careful look at months of typing, not one day. Each measure comes
+// from published research. Your recent weeks are compared with your own
+// earlier normal, and a change is reported only if it is large, statistically
+// clear, and shows up in each of the last two weeks (so one bad week, a cold
+// or a hangover cannot raise it). Readings right after alcohol or a bad night
+// you tagged are left out. Not a diagnosis, and it says so.
+const HC = [
+  { k: "hold", name: "Finger timing", unit: "ms", what: "How long each key stays down.", why: "Slower, longer key presses show up with sleep loss and with changes in movement control (Giancardo 2015, 2016).", bad: +1, fmt: (v) => `${Math.round(v)} ms` },
+  { k: "holdVar", name: "Finger steadiness", unit: "", what: "How even your key presses are.", why: "Uneven hold times were the clearest typing sign of early Parkinson's in the neuroQWERTY study (Giancardo 2016).", bad: +1, fmt: (v) => v.toFixed(2) },
+  { k: "gap", name: "Thinking speed", unit: "ms", what: "Time between keys while you type.", why: "Typing slows with tiredness, low mood and changes in thinking (Zulueta 2018, Van Waes 2017).", bad: +1, fmt: (v) => `${Math.round(v)} ms` },
+  { k: "pauses", name: "Hesitation", unit: "/100 keys", what: "Pauses over 1 second, per 100 keys.", why: "More pauses go with harder thinking and with memory problems (Van Waes 2017).", bad: +1, fmt: (v) => v.toFixed(1) },
+  { k: "errors", name: "Corrections", unit: "%", what: "Share of keys that were Backspace.", why: "Corrections rise with tiredness and with mood swings (Zulueta 2018).", bad: +1, fmt: (v) => `${(v * 100).toFixed(1)}%` },
+  { k: "pvt", name: "Alertness", unit: "ms", what: "Your Astronaut test reaction time.", why: "The NASA PVT is the standard test for tiredness from lost sleep (Basner 2011).", bad: +1, fmt: (v) => `${Math.round(v)} ms` },
+  { k: "rmssd", name: "Heart recovery (HRV)", unit: "ms", what: "Heart rate variability from the camera reading.", why: "Lower HRV over weeks goes with stress and poor recovery (Shaffer 2017).", bad: -1, fmt: (v) => `${Math.round(v)} ms` },
+];
+const HC_FLOOR = { hold: 6, holdVar: 0.04, gap: 12, pauses: 0.6, errors: 0.012, pvt: 15, rmssd: 6 };
+const HC_DAY = 86400, HC_RECENT = 14 * HC_DAY, HC_GAP = 14 * HC_DAY;
+const HC_BASE_MIN = 10, HC_RECENT_MIN = 6;
+const tstat = (a, b) => { const va = std(a) ** 2, vb = std(b) ** 2, se = Math.sqrt(va / Math.max(1, a.length) + vb / Math.max(1, b.length)); return se ? (avg(a) - avg(b)) / se : 0; };
+// Points for each measure: [{at (s), v}], from typing rows plus the PVT and heart logs.
+function hcSeries(rows, pvt, hr, tags) {
+  const skip = (tags || []).filter((t) => t.kind === "alcohol" || t.kind === "badsleep").map((t) => [t.at / 1000, t.at / 1000 + (t.kind === "alcohol" ? 30 : 24) * 3600]);
+  const clean = (at) => !skip.some(([a, b]) => at >= a && at <= b);
+  const out = {};
+  for (const m of HC) out[m.k] = [];
+  for (const r of rows) if (clean(r.at)) for (const k of ["hold", "holdVar", "gap", "pauses", "errors"]) { const v = r.x[k]; if (v || k === "errors" || k === "pauses") out[k].push({ at: r.at, v }); }
+  for (const p of pvt || []) if (p.med && p.n >= 10 && clean(p.at / 1000)) out.pvt.push({ at: p.at / 1000, v: p.med });
+  for (const h of hr || []) if (h.rmssd && h.q !== "poor" && clean(h.at / 1000)) out.rmssd.push({ at: h.at / 1000, v: h.rmssd });
+  return out;
+}
+function hcMeasure(m, pts, now) {
+  const recent = pts.filter((p) => p.at > now - HC_RECENT), base = pts.filter((p) => p.at <= now - HC_RECENT - HC_GAP && p.at > now - 365 * HC_DAY); // a 2-week gap, so a change that began a while ago can't hide in "usual"
+  const span = base.length ? (Math.max(...base.map((p) => p.at)) - Math.min(...base.map((p) => p.at))) / HC_DAY : 0;
+  const r = { m, n: pts.length, nBase: base.length, nRecent: recent.length };
+  if (base.length < HC_BASE_MIN || span < 6) { r.state = "learning"; r.need = Math.max(HC_BASE_MIN - base.length, 0); r.needDays = Math.max(0, Math.ceil(7 - span)); return r; }
+  if (recent.length < HC_RECENT_MIN) { r.state = "need-recent"; r.need = HC_RECENT_MIN - recent.length; return r; }
+  const bv = base.map((p) => p.v), rv = recent.map((p) => p.v), sd = Math.max(std(bv), HC_FLOOR[m.k]);
+  const w1 = recent.filter((p) => p.at > now - 7 * HC_DAY).map((p) => p.v), w2 = recent.filter((p) => p.at <= now - 7 * HC_DAY).map((p) => p.v);
+  r.base = avg(bv); r.sd = sd; r.now = avg(rv);
+  r.d = (r.now - r.base) / sd; r.t = tstat(rv, bv);
+  // Each of the two weeks must show the change on its own (size and t-test),
+  // so one sick or sleepless week cannot raise it.
+  r.dW = [w2, w1].map((w) => (w.length >= 3 ? (avg(w) - r.base) / sd : null));
+  // Week test uses your usual spread, not the week's own (3 or 4 points can look
+  // falsely tight).
+  r.tW = [w2, w1].map((w) => (w.length >= 2 ? ((avg(w) - r.base) / sd) * Math.sqrt(w.length) : 0));
+  const worse = m.bad * r.d, same = r.dW.every((x, i) => x !== null && Math.sign(x) === Math.sign(r.d) && Math.abs(x) >= 0.7 && Math.abs(r.tW[i]) >= 3);
+  r.state = Math.abs(r.d) >= 0.8 && Math.abs(r.t) >= 3 && same ? (worse > 0 ? "worse" : "better") : "steady";
+  return r;
+}
+function hcAnalyze(rows, pvt, hr, tags, now = Date.now() / 1000) {
+  const ser = hcSeries(rows, pvt, hr, tags);
+  const res = HC.map((m) => ({ ...hcMeasure(m, ser[m.k], now), pts: ser[m.k] }));
+  const ready = res.filter((r) => ["worse", "better", "steady"].includes(r.state));
+  const worse = res.filter((r) => r.state === "worse"), better = res.filter((r) => r.state === "better");
+  const motor = worse.filter((r) => r.m.k === "hold" || r.m.k === "holdVar").length;
+  let level = res.some((r) => r.state === "need-recent") ? "recent" : "learning";
+  if (ready.length >= 2) level = worse.length >= 2 || motor === 2 ? "lasting" : worse.length === 1 ? "watch" : "steady";
+  return { res, ready, worse, better, level, now };
+}
+const HC_HEAD = {
+  recent: ["⏳", "Knows your normal, needs fresh readings", "Take a few readings this week (or keep the Chrome sensor on) so it can compare now with your normal."],
+  learning: ["🧭", "Learning your normal", "It needs about a month of readings to know your normal. Keep taking readings (or use the Chrome sensor so it learns from your everyday typing)."],
+  steady: ["✅", "Steady", "Nothing has changed in a lasting way compared with your normal."],
+  watch: ["👀", "One thing changed", "One measure has stayed different for two weeks. Usually it's sleep, stress, a cold, a new medicine or a sore hand. It re-checks every week."],
+  lasting: ["🩺", "Several things changed", "More than one measure has been different from your normal for two weeks in a row. If it lasts another two weeks, or you've noticed other changes in yourself, it's worth showing this report to a doctor."],
+};
+function hcChart(r, w = 300, h = 70) {
+  const pts = r.pts.filter((p) => p.at > r.now0 - 84 * HC_DAY);
+  if (pts.length < 3) return "";
+  const t0 = r.now0 - 84 * HC_DAY, wk = [];
+  for (let i = 0; i < 12; i++) { const a = t0 + i * 7 * HC_DAY, ws = pts.filter((p) => p.at > a && p.at <= a + 7 * HC_DAY).map((p) => p.v); if (ws.length) wk.push([i, avg(ws)]); }
+  const vals = wk.map((x) => x[1]).concat(r.base != null ? [r.base - r.sd, r.base + r.sd] : []);
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const X = (i) => 8 + (i / 11) * (w - 16), Y = (v) => h - 8 - ((v - lo) / span) * (h - 16);
+  const band = r.base != null ? `<rect x="0" y="${Y(r.base + r.sd)}" width="${w}" height="${Math.max(1, Y(r.base - r.sd) - Y(r.base + r.sd))}" class="hc-band"/>` : "";
+  const line = wk.map(([i, v], j) => `${j ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join("");
+  return `<svg viewBox="0 0 ${w} ${h}" class="hc-chart" role="img" aria-label="${esc(r.m.name)}, weekly, last 12 weeks">${band}<path d="${line}" class="hc-line ${r.state}"/>${wk.map(([i, v]) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="2.6" class="hc-dot ${r.state}"/>`).join("")}</svg>`;
+}
+function hcChange(r) {
+  if (r.state === "learning") return `Learning · ${r.need ? `${r.need} more reading${r.need === 1 ? "" : "s"}` : ""}${r.need && r.needDays ? " and " : ""}${r.needDays ? `${r.needDays} more day${r.needDays === 1 ? "" : "s"}` : ""}`;
+  if (r.state === "need-recent") return `Need ${r.need} more reading${r.need === 1 ? "" : "s"} in the last 2 weeks`;
+  const pctCh = r.base ? Math.round(((r.now - r.base) / r.base) * 100) : 0;
+  const word = r.state === "worse" ? "Changed" : r.state === "better" ? "Better" : "Steady";
+  return `${word} · ${r.m.fmt(r.now)} vs your usual ${r.m.fmt(r.base)}${Math.abs(pctCh) >= 1 ? ` (${pctCh > 0 ? "+" : ""}${pctCh}%)` : ""}`;
+}
+let hcLast = null;
+function renderCheckup(rows) {
+  if (!$("hc-panel")) return;
+  const a = hcAnalyze(rows || [], checkins._pvt, checkins._hr, checkins._tags);
+  hcLast = a;
+  for (const r of a.res) r.now0 = a.now;
+  const [ic, title, text] = HC_HEAD[a.level];
+  $("hc-head").innerHTML = `<div class="hc-ic">${ic}</div><div><b>${title}</b><p>${text}</p></div>`;
+  $("hc-head").className = `hc-head ${a.level}`;
+  $("hc-list").innerHTML = a.res.map((r) => `<div class="hc-row ${r.state}"><div class="hc-top"><b>${esc(r.m.name)}</b><span class="hc-state">${esc(hcChange(r))}</span></div>${hcChart(r)}<p class="hint">${esc(r.m.what)} ${esc(r.m.why)}</p></div>`).join("");
+  $("hc-print-btn").disabled = !a.ready.length;
+  $("hc-foot").textContent = a.ready.length ? `Based on ${a.res.reduce((s, r) => s + r.n, 0)} measurements. Readings within a day of alcohol or a bad night you tagged are left out.` : "The report unlocks once at least one measure knows your normal.";
+}
+function hcReportHtml(a) {
+  const d = new Date(a.now * 1000), when = d.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+  const [, title, text] = HC_HEAD[a.level];
+  const row = (r) => `<tr><td><b>${esc(r.m.name)}</b><br><span class="sm">${esc(r.m.what)}</span></td><td>${r.base != null ? esc(r.m.fmt(r.base)) : "–"}</td><td>${r.now != null ? esc(r.m.fmt(r.now)) : "–"}</td><td>${r.d != null ? (r.d > 0 ? "+" : "") + r.d.toFixed(1) : "–"}</td><td>${esc(r.state === "learning" || r.state === "need-recent" ? "not enough data" : r.state)}</td><td>${r.nBase} / ${r.nRecent}</td></tr><tr class="ch"><td colspan="6">${hcChart(r, 640, 80)}</td></tr>`;
+  return `<h1>Brain check-up report</h1>
+<p class="sm">Made ${esc(when)} by Brain Data Vault, from the owner's own typing, reaction tests and camera heart readings. The owner chose to share it.</p>
+<div class="box"><b>${esc(title)}.</b> ${esc(text)}</div>
+<table><thead><tr><th>Measure</th><th>Usual</th><th>Last 2 weeks</th><th>Change (SD)</th><th>Status</th><th>Readings (usual / recent)</th></tr></thead><tbody>${a.res.map(row).join("")}</tbody></table>
+<h2>How it is worked out</h2>
+<ul class="sm">
+<li>"Usual" is the average from 4 weeks to 12 months ago (a 2-week gap keeps a slow change from hiding in it). "Last 2 weeks" is the average since. Change is in units of the person's own normal spread (SD).</li>
+<li>A measure is marked changed only if the change is at least 0.8 SD, Welch t ≥ 3, and each of the last two weeks on its own is at least 0.7 SD off in the same direction (z ≥ 3 against the usual spread).</li>
+<li>Readings within 30 h of tagged alcohol, or 24 h of a tagged bad night, are excluded.</li>
+<li>Typing measures use key timing only. The letters typed are never recorded.</li>
+<li>Chart: weekly averages over 12 weeks; the shaded band is the usual ± 1 SD.</li>
+</ul>
+<h2>Research behind each measure</h2>
+<ul class="sm">
+<li>Giancardo L, et al. Computer keyboard interaction as an indicator of early Parkinson's disease. <i>Scientific Reports</i> 2016;6:34468.</li>
+<li>Giancardo L, et al. Psychomotor impairment detection via finger interactions with a computer keyboard during natural typing. <i>Scientific Reports</i> 2015;5:9678.</li>
+<li>Zulueta J, et al. Predicting mood disturbance severity with mobile phone keystroke metadata: a BiAffect digital phenotyping study. <i>J Med Internet Res</i> 2018;20(7):e241.</li>
+<li>Van Waes L, Leijten M, Mariën P, Engelborghs S. Typing competencies in Alzheimer's disease: an exploration of copy tasks. <i>Computers in Human Behavior</i> 2017;73:311–319.</li>
+<li>Basner M, Dinges DF. Maximizing sensitivity of the psychomotor vigilance test (PVT) to sleep loss. <i>Sleep</i> 2011;34(5):581–591.</li>
+<li>Shaffer F, Ginsberg JP. An overview of heart rate variability metrics and norms. <i>Frontiers in Public Health</i> 2017;5:258.</li>
+</ul>
+<p class="warn"><b>Not a diagnosis.</b> This is a personal wellness record, not a medical device, and it has not been reviewed by the FDA. Typing changes have many everyday causes (sleep, stress, illness, a new keyboard or phone, hand injury, medicines). It can only show that something changed compared with this person's own normal, not why.</p>`;
+}
+$("hc-print-btn")?.addEventListener("click", () => {
+  if (!hcLast || !hcLast.ready.length) return;
+  $("hc-print").innerHTML = hcReportHtml(hcLast);
+  document.body.classList.add("hc-printing");
+  const done = () => { document.body.classList.remove("hc-printing"); $("hc-print").innerHTML = ""; window.removeEventListener("afterprint", done); };
+  window.addEventListener("afterprint", done);
+  setTimeout(() => window.print(), 50);
+});
+
 // ---------- think-first writing ----------
 // Watches how a piece is written (typed vs pasted, rewrites, leaving the page)
 // and never stores what is written. The draft itself stays in this browser,
@@ -2008,6 +2156,7 @@ function renderLocked() {
   stopCoach(false); if ($("checkin")) show("checkin", false);
   hrStop(); eegStop(); stopPvt(); wrClose(); if ($("wr-open")) $("wr-open").hidden = true; if ($("wx-strip")) { $("wx-strip").innerHTML = ""; $("wx-head").innerHTML = ""; $("wx-plan").innerHTML = ""; $("wx-acc").textContent = ""; } if ($("now-rec")) { $("now-rec").innerHTML = ""; show("now-split", false); $("hr-last").textContent = ""; $("eeg-last").textContent = ""; }
   labPick = null; clearInterval(labTimer); if ($("lab-next")) { show("lab-next", false); show("lab-when", false); $("lab-results").innerHTML = ""; $("lab-recent").innerHTML = ""; }
+  hcLast = null; if ($("hc-list")) { $("hc-list").innerHTML = ""; $("hc-head").innerHTML = ""; $("hc-foot").textContent = ""; }
   if ($("w-pad")) { wOn = false; wResult = null; $("w-text").value = ""; Object.assign(W, { typed: 0, pasted: 0, pastes: 0, biggestPaste: 0, revisions: 0, leaves: 0, leavesEarly: 0, startAt: null, lastAt: null, active: 0, pasteAfterLeave: 0, leftAt: null }); show("w-pad", false); show("w-done", false); show("w-intro", true); }
   const wasLive = live; live = null;
   if (wasLive) { clearInterval(wasLive.timer); listen(wasLive.ta, wasLive.rec, false); wasLive.ta.value = ""; show("live-pad", false); }

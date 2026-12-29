@@ -178,6 +178,15 @@
         <p class="hint" id="wx-acc"></p>
       </section>
 
+      <section class="panel hc" id="hc-panel">
+        <header><h2>Brain check-up</h2><span class="note">months of your typing, checked against research</span></header>
+        <p class="hint">Not about today. It watches for <b>lasting</b> changes in how your brain and fingers work, compared with your own normal, and makes a report you can show a doctor.</p>
+        <div class="hc-head" id="hc-head"></div>
+        <div class="hc-list" id="hc-list"></div>
+        <div class="row"><button type="button" class="primary" id="hc-print-btn" disabled>Doctor report (print or PDF)</button></div>
+        <p class="hint" id="hc-foot"></p>
+      </section>
+
       <div class="wrapped" id="wrapped" hidden role="dialog" aria-label="Brain Wrapped">
         <div class="wr-bars" id="wr-bars"></div>
         <button type="button" class="wr-x" id="wr-close" aria-label="Close">×</button>
@@ -376,5 +385,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
 <script src="vault.js"></script>
 <script src="bg.js"></script>
+<div id="hc-print" hidden></div>
 </body>
 </html>

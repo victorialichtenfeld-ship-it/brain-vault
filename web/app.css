@@ -714,3 +714,37 @@ tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
 .nowords { margin-top: 14px; padding: 14px; border: 1px solid var(--line-strong); background: rgb(3 4 5 / 0.5); display: grid; gap: 10px; font-size: var(--step--1); color: var(--muted); }
 .nowords b { color: var(--ink); }
 .nowords button { justify-self: start; }
+
+/* brain check-up */
+.hc-head { display: flex; gap: 14px; align-items: flex-start; padding: 14px; border: 1px solid var(--line-strong); margin: 10px 0 14px; }
+.hc-head .hc-ic { font-size: 1.8rem; line-height: 1; }
+.hc-head p { margin: 4px 0 0; color: var(--muted); }
+.hc-head.steady { border-left: 3px solid #5fd38a; }
+.hc-head.watch { border-left: 3px solid #e8c15a; }
+.hc-head.lasting { border-left: 3px solid #ef7a6a; }
+.hc-list { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.hc-row { border: 1px solid var(--line); padding: 12px; min-width: 0; }
+.hc-row .hint { margin: 6px 0 0; }
+.hc-top { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.hc-state { font-size: var(--step--1); color: var(--muted); }
+.hc-row.worse .hc-state { color: #ef9a8a; }
+.hc-row.better .hc-state { color: #7fe0a3; }
+.hc-chart { width: 100%; height: auto; display: block; margin-top: 8px; }
+.hc-band { fill: rgb(255 255 255 / 0.07); }
+.hc-line { fill: none; stroke: #cfd6de; stroke-width: 1.6; }
+.hc-line.worse { stroke: #ef9a8a; } .hc-line.better { stroke: #7fe0a3; }
+.hc-dot { fill: #cfd6de; } .hc-dot.worse { fill: #ef9a8a; } .hc-dot.better { fill: #7fe0a3; }
+@media print {
+  body.hc-printing > *:not(#hc-print) { display: none !important; }
+  body.hc-printing { background: #fff !important; color: #111 !important; }
+  body.hc-printing #hc-print { display: block !important; font: 11pt/1.45 -apple-system, "Helvetica Neue", Arial, sans-serif; color: #111; padding: 0 8mm; }
+  #hc-print h1 { font-size: 18pt; margin: 0 0 4px; } #hc-print h2 { font-size: 12pt; margin: 16px 0 6px; }
+  #hc-print table { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+  #hc-print th, #hc-print td { border-bottom: 1px solid #ccc; padding: 5px 6px; text-align: left; vertical-align: top; }
+  #hc-print tr.ch td { border-bottom: 1px solid #999; padding-top: 0; }
+  #hc-print .sm { font-size: 9pt; color: #444; }
+  #hc-print .box, #hc-print .warn { border: 1px solid #999; padding: 8px 10px; margin: 10px 0; }
+  #hc-print .hc-band { fill: #eee; } #hc-print .hc-line { stroke: #333; } #hc-print .hc-dot { fill: #333; }
+  #hc-print .hc-line.worse { stroke: #b3261e; } #hc-print .hc-dot.worse { fill: #b3261e; }
+  #hc-print .hc-chart { max-height: 80px; }
+}
