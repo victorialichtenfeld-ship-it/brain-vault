@@ -748,3 +748,14 @@ tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
   #hc-print .hc-line.worse { stroke: #b3261e; } #hc-print .hc-dot.worse { fill: #b3261e; }
   #hc-print .hc-chart { max-height: 80px; }
 }
+
+/* simple view */
+#app.simple > :not(#today):not(.signal):not(#now-panel):not(#hc-panel):not(#mode-bar):not(#advanced):not(#coins):not(#notice):not(#wrapped) { display: none !important; }
+#app.simple #in-brain { display: none; }
+#app.simple > #today { order: 1; } #app.simple > #coins { order: 2; } #app.simple > .signal { order: 3; }
+#app.simple > #now-panel { order: 4; } #app.simple > #hc-panel { order: 5; } #app.simple > #mode-bar { order: 6; } #app.simple > #advanced { order: 7; }
+.mode-bar { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 16px 18px; border: 1px dashed var(--line-strong); }
+.mode-bar p { margin: 4px 0 0; max-width: 60ch; }
+.hr-check { margin-top: 10px; display: grid; gap: 6px; }
+.hr-check input { min-width: 0; }
+.hc-list .hc-wait { grid-column: 1 / -1; margin: 0; }

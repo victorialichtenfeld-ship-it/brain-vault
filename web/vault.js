@@ -1315,7 +1315,47 @@ async function hrFinish() {
   if (checkins._hr.length > 1000) checkins._hr.splice(0, checkins._hr.length - 1000);
   await saveCheckins(); renderNow();
   status(`Heart: ${a.bpm} bpm${a.rmssd ? `, HRV ${a.rmssd} ms` : ""}. Saved, encrypted.`);
+  hrCheckShow();
 }
+// Accuracy you can see: compare the camera with your own pulse count.
+function hrCheckSummary() {
+  const c = (checkins._hrCheck || []).slice(-20);
+  if (!c.length) return "";
+  const ok = c.filter((x) => Math.abs(x.cam - x.count) <= 5).length, off = Math.round(avg(c.map((x) => Math.abs(x.cam - x.count))));
+  return `Matched your own count ${ok} of ${c.length} time${c.length === 1 ? "" : "s"} (off by ${off} bpm on average).`;
+}
+function hrCheckShow() {
+  if (!$("hr-check")) return;
+  $("hr-count").value = ""; $("hr-check-msg").textContent = hrCheckSummary(); show("hr-check", true);
+}
+$("hr-check-go")?.addEventListener("click", async () => {
+  const h = (checkins._hr || []).at(-1), n = Number($("hr-count").value);
+  if (!h) return;
+  if (!(n >= 15 && n <= 110)) { $("hr-check-msg").textContent = "Type how many beats you counted in 30 seconds (usually 25 to 50)."; return; }
+  const count = n * 2, diff = h.bpm - count;
+  (checkins._hrCheck ||= []).push({ at: Date.now(), cam: h.bpm, count });
+  if (checkins._hrCheck.length > 200) checkins._hrCheck.splice(0, checkins._hrCheck.length - 200);
+  await saveCheckins();
+  const good = Math.abs(diff) <= 5;
+  $("hr-check-msg").innerHTML = `${good ? "✅" : "⚠️"} Camera <b>${h.bpm}</b> vs your count <b>${count}</b> bpm: ${good ? "a match." : `off by ${Math.abs(diff)}. Try again with the flash fully covered and your hand resting still.`} <span class="muted">${esc(hrCheckSummary())}</span>`;
+});
+// ----- simple view -----
+const MODE_KEY = "brainvault.view.v1";
+const isFull = () => { try { return localStorage.getItem(MODE_KEY) === "full"; } catch { return false; } };
+function applyMode() {
+  const full = isFull();
+  $("app").classList.toggle("simple", !full);
+  $("mode-title").textContent = full ? "All features" : "Simple view";
+  $("mode-text").textContent = full ? "Everything is showing. Switch back to see only your score, a reading, what to do now and your check-up." : "Showing the 4 things that matter most. Brain Weather, Experiments, Think-First writing, your trend and more are one tap away.";
+  $("mode-toggle").textContent = full ? "Back to simple view" : "Show all features";
+}
+$("mode-toggle")?.addEventListener("click", () => {
+  const full = !isFull();
+  try { localStorage.setItem(MODE_KEY, full ? "full" : "simple"); } catch {}
+  applyMode();
+  if (full) $("wx-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+applyMode();
 // HRV and heart rate against your own history (falls back to broad adult ranges).
 function heartState(h) {
   if (!h) return null;
@@ -1850,7 +1890,10 @@ function renderCheckup(rows) {
   const [ic, title, text] = HC_HEAD[a.level];
   $("hc-head").innerHTML = `<div class="hc-ic">${ic}</div><div><b>${title}</b><p>${text}</p></div>`;
   $("hc-head").className = `hc-head ${a.level}`;
-  $("hc-list").innerHTML = a.res.map((r) => `<div class="hc-row ${r.state}"><div class="hc-top"><b>${esc(r.m.name)}</b><span class="hc-state">${esc(hcChange(r))}</span></div>${hcChart(r)}<p class="hint">${esc(r.m.what)} ${esc(r.m.why)}</p></div>`).join("");
+  if (a.level === "learning") {
+    const need = Math.min(...a.res.map((r) => r.need || 0).filter((x) => x > 0), HC_BASE_MIN);
+    $("hc-list").innerHTML = `<p class="hint hc-wait">Tracks 7 things: ${a.res.map((r) => esc(r.m.name.toLowerCase())).join(", ")}. About ${need} more readings and a few weeks to go. Each one is from published research.</p>`;
+  } else $("hc-list").innerHTML = a.res.map((r) => `<div class="hc-row ${r.state}"><div class="hc-top"><b>${esc(r.m.name)}</b><span class="hc-state">${esc(hcChange(r))}</span></div>${hcChart(r)}<p class="hint">${esc(r.m.what)} ${esc(r.m.why)}</p></div>`).join("");
   $("hc-print-btn").disabled = !a.ready.length;
   $("hc-foot").textContent = a.ready.length ? `Based on ${a.res.reduce((s, r) => s + r.n, 0)} measurements. Readings within a day of alcohol or a bad night you tagged are left out.` : "The report unlocks once at least one measure knows your normal.";
 }
@@ -2156,6 +2199,7 @@ function renderLocked() {
   stopCoach(false); if ($("checkin")) show("checkin", false);
   hrStop(); eegStop(); stopPvt(); wrClose(); if ($("wr-open")) $("wr-open").hidden = true; if ($("wx-strip")) { $("wx-strip").innerHTML = ""; $("wx-head").innerHTML = ""; $("wx-plan").innerHTML = ""; $("wx-acc").textContent = ""; } if ($("now-rec")) { $("now-rec").innerHTML = ""; show("now-split", false); $("hr-last").textContent = ""; $("eeg-last").textContent = ""; }
   labPick = null; clearInterval(labTimer); if ($("lab-next")) { show("lab-next", false); show("lab-when", false); $("lab-results").innerHTML = ""; $("lab-recent").innerHTML = ""; }
+  if ($("hr-check")) { show("hr-check", false); $("hr-check-msg").textContent = ""; }
   hcLast = null; if ($("hc-list")) { $("hc-list").innerHTML = ""; $("hc-head").innerHTML = ""; $("hc-foot").textContent = ""; }
   if ($("w-pad")) { wOn = false; wResult = null; $("w-text").value = ""; Object.assign(W, { typed: 0, pasted: 0, pastes: 0, biggestPaste: 0, revisions: 0, leaves: 0, leavesEarly: 0, startAt: null, lastAt: null, active: 0, pasteAfterLeave: 0, leftAt: null }); show("w-pad", false); show("w-done", false); show("w-intro", true); }
   const wasLive = live; live = null;

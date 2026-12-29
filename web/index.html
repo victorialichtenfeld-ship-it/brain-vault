@@ -132,14 +132,19 @@
             <span class="k">2 · Heart <span class="muted">(60 s, no strap)</span></span>
             <p class="now-val" id="hr-last">Fingertip on your phone's back camera.</p>
             <button type="button" class="ghost small" id="hr-start">Measure heart</button>
+            <div class="hr-check" id="hr-check" hidden>
+              <p class="hint">Check it's right for you: count your pulse at your wrist or neck for <b>30 seconds</b>.</p>
+              <div class="pay-row"><input id="hr-count" type="number" inputmode="numeric" min="10" max="120" placeholder="Beats in 30 s"><button type="button" class="ghost small" id="hr-check-go">Compare</button></div>
+              <p class="hint" id="hr-check-msg"></p>
+            </div>
           </div>
           <div class="now-in" id="in-alert">
-            <span class="k">4 · Alertness <span class="muted">(90 s)</span></span>
+            <span class="k">3 · Alertness <span class="muted">(90 s)</span></span>
             <p class="now-val" id="pvt-last">The reaction test NASA uses on astronauts to catch tiredness.</p>
             <button type="button" class="ghost small" id="pvt-start">Astronaut test</button>
           </div>
           <div class="now-in" id="in-brain">
-            <span class="k">3 · Brain waves <span class="muted">(headband)</span></span>
+            <span class="k">4 · Brain waves <span class="muted">(headband)</span></span>
             <p class="now-val" id="eeg-last">Connect a Muse headband to read your brain waves live.</p>
             <button type="button" class="ghost small" id="eeg-start">Connect headband</button>
           </div>
@@ -335,6 +340,11 @@
           </div>
         </section>
 
+
+      <section class="mode-bar" id="mode-bar">
+        <div><b id="mode-title">Simple view</b><p class="hint" id="mode-text">Showing the 4 things that matter most. Brain Weather, Experiments, Think-First writing, your trend and more are one tap away.</p></div>
+        <button type="button" class="ghost" id="mode-toggle">Show all features</button>
+      </section>
 
       <details class="advanced" id="advanced">
         <summary><span>Privacy &amp; proof</span><span class="note">which apps can read your data · your blockchain records</span></summary>
